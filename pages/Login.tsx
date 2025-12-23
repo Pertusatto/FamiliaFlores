@@ -34,7 +34,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
         await dbService.login(email, password);
         onLogin(email); // Parent handles redirection via Auth state
     } catch (err: any) {
-        if(err.code === 'auth/invalid-credential') {
+        if(err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
              setError('Credenciales incorrectas.');
         } else {
              setError('Error al iniciar sesión. Verifica tu conexión.');
@@ -53,10 +53,13 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
           await dbService.register(email, password, name);
           onLogin(email); // Automatically logs in after register
       } catch (err: any) {
+          console.error(err);
           if (err.code === 'auth/email-already-in-use') {
               setError('Este correo ya está registrado.');
           } else if (err.code === 'auth/weak-password') {
               setError('La contraseña debe tener al menos 6 caracteres.');
+          } else if (err.code === 'auth/configuration-not-found' || err.code === 'auth/operation-not-allowed') {
+              setError('⚠️ Error de Configuración: Debes habilitar "Email/Password" en la consola de Firebase > Authentication > Sign-in method.');
           } else {
               setError('Error al registrarse: ' + err.message);
           }
