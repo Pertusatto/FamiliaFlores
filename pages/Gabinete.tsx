@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { User, ChatMessage, Podcast } from '../types';
-import { dbService } from '../services/database';
+import { mockService } from '../services/mockService';
 import { GoogleGenAI, Modality } from "@google/genai";
 import { Mic2, Send, Sparkles, Play, Pause, Radio, MessageSquare, Loader2, Volume2, Save, ScrollText, Music } from 'lucide-react';
-import { getDocs, collection } from 'firebase/firestore';
-import { db } from '../services/firebase';
 
 interface GabineteProps {
   user: User;
@@ -64,24 +62,15 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
   const [savedPodcasts, setSavedPodcasts] = useState<Podcast[]>([]);
 
   useEffect(() => {
-    const unsubscribe = dbService.subscribeToPodcasts(setSavedPodcasts);
-    return () => unsubscribe();
-  }, []);
-
-  useEffect(() => {
+    setSavedPodcasts(mockService.getPodcasts());
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const getContext = async () => {
-      const treeSnap = await getDocs(collection(db, 'family_members'));
-      const tree = treeSnap.docs.map(d => { const m = d.data(); return `${m.name} (n. ${m.birthDate || '?'}) - ${m.description || ''}`}).join('; ');
-      
-      const postsSnap = await getDocs(collection(db, 'posts'));
-      const posts = postsSnap.docs.map(d => { const p = d.data(); return `Post de ${p.authorName}: ${p.title} - ${p.content}`}).join('; ');
-      
-      const velez = await dbService.getVelezContent();
-      
-      return `DATOS FAMILIARES:\nÁrbol: ${tree}\nMemorias: ${posts}\nLugar: ${velez.description}\n`;
+  const getContext = () => {
+      const tree = mockService.getTreeMembers().map(m => `${m.name} (n. ${m.birthDate || '?'}) - ${m.description || ''}`).join('; ');
+      const posts = mockService.getPosts().map(p => `Post de ${p.authorName}: ${p.title} - ${p.content}`).join('; ');
+      const velez = mockService.getVelezContent().description;
+      return `DATOS FAMILIARES:\nÁrbol: ${tree}\nMemorias: ${posts}\nLugar: ${velez}\n`;
   };
 
   const handleSendMessage = async () => {
@@ -94,7 +83,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
 
       try {
           const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || 'TEST_KEY_NO_ENV' });
-          const context = await getContext();
+          const context = getContext();
           const systemPrompt = `
             Eres el "Archivero de la Familia Flores", una entidad atemporal y romántica. 
             No eres un asistente robotico, sino un guardián de recuerdos.
@@ -135,7 +124,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
 
       try {
           const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || 'TEST_KEY_NO_ENV' });
-          const context = await getContext();
+          const context = getContext();
 
           // Step 1: Generate Script
           setPodcastStatus('Conectando con el estudio...');
@@ -146,10 +135,9 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
             Datos familiares: ${context.substring(0, 1000)}...
             
             IMPORTANTE:
-            - Debes usar Español de España (Castellano).
-            - Usa un tono coloquial pero educado, típico de una radio local española.
-            - Usa expresiones típicas de España (ej: "pues nada", "hombre", "madre mía").
+            - Usa un lenguaje cercano, cálido y familiar.
             - El tono debe ser alegre y respetuoso, celebrando la unión de la Familia Flores.
+            - Evita localismos exagerados, usa un español neutro pero cariñoso.
             
             Formato exacto:
             Paco: [texto]
@@ -227,18 +215,19 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
       }
   };
 
-  const handleSavePodcast = async () => {
+  const handleSavePodcast = () => {
       if(!audioUrl) return;
       const topic = isCustomTopic ? customTopic : podcastTopic;
-      await dbService.addPodcast({
-          id: '',
+      mockService.addPodcast({
+          id: Date.now().toString(),
           title: `Radio Flores: ${topic.substring(0, 20)}...`,
           topic: topic,
           audioBase64: audioUrl,
-          createdAt: '', // DB handles
+          createdAt: new Date().toISOString(),
           createdBy: user.name
       });
-      setAudioUrl(null); 
+      setSavedPodcasts(mockService.getPodcasts());
+      setAudioUrl(null); // Clear current player
       setPodcastStatus('Guardado en el repositorio.');
   };
 

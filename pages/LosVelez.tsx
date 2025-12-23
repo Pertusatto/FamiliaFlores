@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { UserRole, User, LosVelezContent } from '../types';
-import { dbService } from '../services/database';
+import { mockService } from '../services/mockService';
 import { Edit3, Save, X, Image as ImageIcon } from 'lucide-react';
 
 interface LosVelezProps {
@@ -8,25 +8,14 @@ interface LosVelezProps {
 }
 
 export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
-  const [content, setContent] = useState<LosVelezContent>({
-      title: 'Cargando...', description: '', heroImage: '', highlights: []
-  });
+  const [content, setContent] = useState<LosVelezContent>(mockService.getVelezContent());
   const [isEditing, setIsEditing] = useState(false);
   const [editData, setEditData] = useState<LosVelezContent>(content);
 
-  useEffect(() => {
-      const loadContent = async () => {
-          const data = await dbService.getVelezContent();
-          setContent(data);
-          setEditData(data);
-      }
-      loadContent();
-  }, []);
-
   const canEdit = user.role === UserRole.ADMIN;
 
-  const handleSave = async () => {
-    await dbService.updateVelezContent(editData);
+  const handleSave = () => {
+    mockService.updateVelezContent(editData);
     setContent(editData);
     setIsEditing(false);
   };

@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { dbService } from '../services/database';
-import { UserRole, UserStatus, User } from '../types';
+import React, { useState } from 'react';
+import { mockService } from '../services/mockService';
+import { UserRole, UserStatus } from '../types';
 import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X } from 'lucide-react';
 
 export const Admin: React.FC = () => {
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState(mockService.getUsers());
   const [isCreating, setIsCreating] = useState(false);
   const [newUser, setNewUser] = useState({
       name: '',
@@ -12,33 +12,29 @@ export const Admin: React.FC = () => {
       role: UserRole.FAMILIA
   });
 
-  useEffect(() => {
-      const unsubscribe = dbService.subscribeToUsers(setUsers);
-      return () => unsubscribe();
-  }, []);
-
-  const handleDelete = async (id: string) => {
+  const handleDelete = (id: string) => {
     if (window.confirm('¿Seguro que quieres eliminar este usuario?')) {
-      await dbService.deleteUser(id);
+      mockService.deleteUser(id);
+      setUsers([...mockService.getUsers()]);
     }
   };
 
-  const handleToggleStatus = async (id: string, currentStatus: UserStatus) => {
+  const handleToggleStatus = (id: string, currentStatus: UserStatus) => {
       const newStatus = currentStatus === UserStatus.ACTIVE ? UserStatus.SUSPENDED : UserStatus.ACTIVE;
       const action = newStatus === UserStatus.SUSPENDED ? 'suspender' : 'activar';
       
       if(window.confirm(`¿Estás seguro de que quieres ${action} el acceso a este usuario?`)) {
-          await dbService.updateUserStatus(id, newStatus);
+          mockService.updateUserStatus(id, newStatus);
+          setUsers([...mockService.getUsers()]);
       }
   };
 
-  const handleCreateUser = async (e: React.FormEvent) => {
+  const handleCreateUser = (e: React.FormEvent) => {
       e.preventDefault();
       if(!newUser.name || !newUser.email) return;
 
-      // Note: In real firebase app this doesn't create Auth user, just DB user
-      await dbService.addUser({
-          id: Math.random().toString(36).substr(2, 9), // Temp ID until real auth
+      mockService.addUser({
+          id: Date.now().toString(),
           name: newUser.name,
           email: newUser.email,
           role: newUser.role,
@@ -46,6 +42,7 @@ export const Admin: React.FC = () => {
           avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(newUser.name)}&background=random`
       });
 
+      setUsers([...mockService.getUsers()]);
       setIsCreating(false);
       setNewUser({ name: '', email: '', role: UserRole.FAMILIA });
   };

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserRole, Announcement } from '../types';
-import { dbService } from '../services/database';
+import { mockService } from '../services/mockService';
 import { Edit2, Save, Calendar as CalIcon, MapPin, Trash2, Plus, Image as ImageIcon, Gamepad2, Search } from 'lucide-react';
 
 interface HomeProps {
@@ -21,8 +21,7 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
   const [searchTerm, setSearchTerm] = useState('');
 
   useEffect(() => {
-    const unsubscribe = dbService.subscribeToAnnouncements(setAnnouncements);
-    return () => unsubscribe();
+    setAnnouncements(mockService.getAnnouncements());
   }, []);
 
   const isAdmin = user.role === UserRole.ADMIN;
@@ -42,25 +41,29 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
     setEditMessage(ann.message);
   };
 
-  const handleSave = async (id: string) => {
-    await dbService.updateAnnouncement(id, { message: editMessage, title: editTitle });
+  const handleSave = (id: string) => {
+    mockService.updateAnnouncement(id, editMessage, editTitle);
+    setAnnouncements([...mockService.getAnnouncements()]);
     setEditingId(null);
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = (id: string) => {
     if(window.confirm("¿Eliminar este anuncio permanentemente?")) {
-      await dbService.deleteAnnouncement(id);
+      mockService.deleteAnnouncement(id);
+      setAnnouncements([...mockService.getAnnouncements()]);
     }
   };
 
-  const handleAdd = async () => {
+  const handleAdd = () => {
     if (!newTitle || !newMessage) return;
-    await dbService.addAnnouncement({
+    mockService.addAnnouncement({
+      id: Date.now().toString(),
       title: newTitle,
       message: newMessage,
-      date: new Date().toISOString(), // DB handles timestamp but type needs string
+      date: new Date().toISOString().split('T')[0],
       type: 'GENERAL'
     });
+    setAnnouncements([...mockService.getAnnouncements()]);
     setIsAdding(false);
     setNewTitle('');
     setNewMessage('');
@@ -162,7 +165,7 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
                  ) : (
                    <h3 className="font-bold text-2xl font-serif text-stone-800">{ann.title}</h3>
                  )}
-                <span className="text-xs font-bold text-rose-400 uppercase tracking-widest border border-rose-100 px-3 py-1 rounded-full bg-white">{ann.date.split('T')[0]}</span>
+                <span className="text-xs font-bold text-rose-400 uppercase tracking-widest border border-rose-100 px-3 py-1 rounded-full bg-white">{ann.date}</span>
               </div>
               
               {editingId === ann.id ? (

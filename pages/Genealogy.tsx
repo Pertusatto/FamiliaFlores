@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as d3 from 'd3';
-import { dbService } from '../services/database';
-import { TreeMember } from '../types';
+import { mockService } from '../services/mockService';
+import { TreeMember, UserRole } from '../types';
 import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon } from 'lucide-react';
 
 export const Genealogy: React.FC = () => {
@@ -11,32 +11,13 @@ export const Genealogy: React.FC = () => {
   const [editMember, setEditMember] = useState<Partial<TreeMember>>({});
 
   useEffect(() => {
-    const unsubscribe = dbService.subscribeToTreeMembers(setMembers);
-    return () => unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    if (members.length > 0) drawTree();
-  }, [members, isEditing]);
-
-  const getHierarchicalTree = (flatMembers: TreeMember[]) => {
-      if (flatMembers.length === 0) return null;
-      // Heuristic: Find oldest member without parents as root
-      const sorted = [...flatMembers].sort((a,b) => (a.birthDate || '').localeCompare(b.birthDate || ''));
-      const rootMember = sorted.find(m => !m.fatherId && !m.motherId) || sorted[0];
-
-      const buildNode = (member: TreeMember): any => {
-        const children = flatMembers.filter(m => m.fatherId === member.id || m.motherId === member.id);
-        return {
-          ...member,
-          children: children.length > 0 ? children.map(buildNode) : undefined
-        };
-      };
-      return buildNode(rootMember);
-  };
+    const data = mockService.getTreeMembers();
+    setMembers(data);
+    drawTree();
+  }, [members.length, isEditing]);
 
   const drawTree = () => {
-    if (!svgRef.current || members.length === 0) return;
+    if (!svgRef.current) return;
     const width = 1000;
     const height = 700;
 
@@ -58,8 +39,7 @@ export const Genealogy: React.FC = () => {
         .attr("cx", 0)
         .attr("cy", 0);
 
-    const rootData = getHierarchicalTree(members);
-    if (!rootData) return;
+    const rootData = mockService.getHierarchicalTree();
     
     // Adjust layout size to give more horizontal space for spouses
     const treeLayout = d3.tree<any>().size([height - 100, width - 300]);
@@ -115,7 +95,7 @@ export const Genealogy: React.FC = () => {
       .append("text")
       .attr("dy", 6)
       .attr("text-anchor", "middle")
-      .text((d: any) => (d.data.name || '?').substring(0,2).toUpperCase())
+      .text((d: any) => d.data.name.substring(0,2).toUpperCase())
       .style("fill", "#18181b") // zinc-900
       .style("font-size", "14px")
       .style("font-family", "serif")
@@ -127,7 +107,7 @@ export const Genealogy: React.FC = () => {
       .attr("dy", 48)
       .attr("x", 0)
       .style("text-anchor", "middle")
-      .text((d: any) => (d.data.name || '').split(' ')[0]) // Just first name for space
+      .text((d: any) => d.data.name.split(' ')[0]) // Just first name for space
       .style("font-family", "'Playfair Display', serif")
       .style("font-size", "14px")
       .style("font-weight", "bold")
@@ -135,7 +115,7 @@ export const Genealogy: React.FC = () => {
 
     // --- SPOUSE (If exists) ---
     // Look up spouse from members list
-    const spouseNodes = node.filter((d: any) => !!d.data.spouseId && d.data.spouseId !== d.parent?.data?.id); 
+    const spouseNodes = node.filter((d: any) => !!d.data.spouseId && d.data.spouseId !== d.parent?.data?.id); // Basic check to avoid drawing up-links if graph was bidirectional
 
     // Draw Connector Line
     spouseNodes.append("line")
@@ -162,6 +142,7 @@ export const Genealogy: React.FC = () => {
       });
 
     // Spouse Image (Trickier because D3 data is bound to main node. We need to fetch spouse details manually inside D3 loop, or rely on side-effect)
+    // We will use 'each' to fetch data
     spouseGroup.each(function(d: any) {
         const spouse = members.find(m => m.id === d.data.spouseId);
         const g = d3.select(this);
@@ -180,7 +161,7 @@ export const Genealogy: React.FC = () => {
                 g.append("text")
                 .attr("dy", 6)
                 .attr("text-anchor", "middle")
-                .text((spouse.name || '?').substring(0,2).toUpperCase())
+                .text(spouse.name.substring(0,2).toUpperCase())
                 .style("fill", "#18181b")
                 .style("font-size", "14px")
                 .style("font-family", "serif")
@@ -191,7 +172,7 @@ export const Genealogy: React.FC = () => {
             g.append("text")
             .attr("dy", 48)
             .attr("text-anchor", "middle")
-            .text((spouse.name || '').split(' ')[0])
+            .text(spouse.name.split(' ')[0])
             .style("font-family", "'Playfair Display', serif")
             .style("font-size", "14px")
             .style("font-weight", "bold")
@@ -207,7 +188,7 @@ export const Genealogy: React.FC = () => {
   };
 
   const handleAddNew = () => {
-    setEditMember({});
+    setEditMember({ id: Date.now().toString() });
     setIsEditing(true);
   };
 
@@ -215,6 +196,7 @@ export const Genealogy: React.FC = () => {
     if(!editMember.id) return;
     const parentId = editMember.id;
     setEditMember({
+        id: Date.now().toString(),
         fatherId: parentId 
     });
   }
@@ -223,18 +205,20 @@ export const Genealogy: React.FC = () => {
     if(!editMember.id) return;
     const spouseId = editMember.id;
     setEditMember({
+        id: Date.now().toString(),
         spouseId: spouseId
     });
   }
 
-  const handleSaveMember = async () => {
-    if(!editMember.name) return;
-    
-    if(editMember.id) {
-        await dbService.updateTreeMember(editMember);
+  const handleSaveMember = () => {
+    if(!editMember.name || !editMember.id) return;
+    const exists = mockService.getTreeMembers().find(m => m.id === editMember.id);
+    if(exists) {
+        mockService.updateTreeMember(editMember as TreeMember);
     } else {
-        await dbService.addTreeMember(editMember);
+        mockService.addTreeMember(editMember as TreeMember);
     }
+    setMembers([...mockService.getTreeMembers()]);
     setIsEditing(false);
   };
 
@@ -273,7 +257,7 @@ export const Genealogy: React.FC = () => {
                </div>
                
                {/* Quick Add Buttons if editing existing member */}
-               {editMember.id && (
+               {mockService.getTreeMembers().find(m => m.id === editMember.id) && (
                    <div className="flex gap-3 mb-6">
                        <button onClick={handleAddChild} className="flex-1 py-3 bg-rose-50 text-rose-700 rounded-2xl text-xs font-bold flex items-center justify-center hover:bg-rose-100 transition-colors"><UserPlus className="w-4 h-4 mr-2"/> Añadir Hijo</button>
                        <button onClick={handleAddSpouse} className="flex-1 py-3 bg-rose-50 text-rose-700 rounded-2xl text-xs font-bold flex items-center justify-center hover:bg-rose-100 transition-colors"><Heart className="w-4 h-4 mr-2"/> Añadir Cónyuge</button>

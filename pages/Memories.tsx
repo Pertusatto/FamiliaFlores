@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, Post, MediaType } from '../types';
-import { dbService } from '../services/database';
+import { mockService } from '../services/mockService';
 import { Image, Send, Tag, Sparkles, Paperclip, Video, FileText, Trash2 } from 'lucide-react';
 
 interface MemoriesProps {
@@ -20,9 +20,8 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
   const [isGenerating, setIsGenerating] = useState(false);
 
   useEffect(() => {
-    const unsubscribe = dbService.subscribeToPosts(setPosts);
-    return () => unsubscribe();
-  }, []);
+    setPosts(mockService.getPosts(user.role));
+  }, [user.role]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, type: MediaType) => {
     if (e.target.files && e.target.files[0]) {
@@ -35,7 +34,7 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
   const handleAiGenerate = () => {
     if(!newContent) return;
     setIsGenerating(true);
-    // Simulate AI API call or use real Gemini API here if needed (omitted for brevity)
+    // Simulate AI API call
     setTimeout(() => {
         const poeticAdditions = [
             "\n\n...y así, entre risas y el aroma de los jazmines, creamos un recuerdo eterno.",
@@ -48,25 +47,25 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
     }, 1500);
   };
 
-  const handlePost = async (e: React.FormEvent) => {
+  const handlePost = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newContent || !newTitle) return;
 
     const post: Post = {
-      id: '',
+      id: Math.random().toString(36).substr(2, 9),
       userId: user.id,
       authorName: user.name,
       title: newTitle,
       content: newContent,
       tags: newTags.split(',').map(t => t.trim()).filter(t => t),
-      mediaUrl: mediaPreview || undefined, 
+      mediaUrl: mediaPreview || undefined, // In real app, upload to storage
       mediaType: mediaPreview ? currentMediaType! : undefined,
-      date: '', // DB handles this
+      date: new Date().toISOString(),
       isPublic: true 
     };
 
-    await dbService.addPost(post);
-    
+    mockService.addPost(post);
+    setPosts(mockService.getPosts(user.role));
     setNewTitle('');
     setNewContent('');
     setNewTags('');

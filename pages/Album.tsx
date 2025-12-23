@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserRole, MediaItem, MediaFolder, MediaType, TreeMember } from '../types';
-import { dbService } from '../services/database';
+import { mockService } from '../services/mockService';
 import { Folder, Image as ImageIcon, Video, FileText, Music, Plus, ArrowLeft, MoreVertical, Trash2, X, Tag, Upload, CheckCircle } from 'lucide-react';
 
 interface AlbumProps {
@@ -11,7 +11,6 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
   const [currentFolder, setCurrentFolder] = useState<string | null>(null);
   const [folders, setFolders] = useState<MediaFolder[]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
-  const [allMedia, setAllMedia] = useState<MediaItem[]>([]); // For previews
   const [viewingItem, setViewingItem] = useState<MediaItem | null>(null);
   
   const [isUploading, setIsUploading] = useState(false);
@@ -28,38 +27,29 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
   const isAdmin = user.role === UserRole.ADMIN;
 
   useEffect(() => {
-    const unsubFolders = dbService.subscribeToFolders(setFolders);
-    const unsubMedia = dbService.subscribeToMedia((items) => {
-        setAllMedia(items);
-        setMedia(currentFolder ? items.filter(i => i.folderId === currentFolder) : items.filter(i => !i.folderId));
-    });
-    const unsubTree = dbService.subscribeToTreeMembers(setTreeMembers);
-    return () => { unsubFolders(); unsubMedia(); unsubTree(); }
+    setFolders(mockService.getFolders());
+    setMedia(mockService.getMedia(currentFolder || undefined));
+    setTreeMembers(mockService.getTreeMembers());
   }, [currentFolder]);
 
-  // When currentFolder changes, filter existing data locally or refetch
-  // We already filter in the subscription for simplicity, but let's ensure immediate UI update
-  useEffect(() => {
-     setMedia(currentFolder ? allMedia.filter(i => i.folderId === currentFolder) : allMedia.filter(i => !i.folderId));
-  }, [currentFolder, allMedia]);
-
-  const handleCreateFolder = async () => {
+  const handleCreateFolder = () => {
     if(!newFolderName) return;
-    await dbService.addFolder({
-      id: '',
+    mockService.addFolder({
+      id: Date.now().toString(),
       name: newFolderName,
       parentId: currentFolder || undefined
     });
+    setFolders(mockService.getFolders());
     setIsCreatingFolder(false);
     setNewFolderName('');
   };
 
-  const handleUpload = async () => {
+  const handleUpload = () => {
     if(!newMediaUrl || !newMediaTitle) return;
-    await dbService.addMedia({
-      id: '',
+    mockService.addMedia({
+      id: Date.now().toString(),
       type: newMediaType,
-      url: newMediaUrl, // In real app, this should be a Storage URL
+      url: newMediaUrl,
       title: newMediaTitle,
       description: newMediaDesc,
       folderId: currentFolder || undefined,
@@ -67,6 +57,7 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
       taggedMemberIds: taggedMembers,
       createdAt: new Date().toISOString()
     });
+    setMedia(mockService.getMedia(currentFolder || undefined));
     setIsUploading(false);
     resetUploadForm();
   };
@@ -87,10 +78,11 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
     }
   };
 
-  const handleDeleteMedia = async (id: string, e: React.MouseEvent) => {
+  const handleDeleteMedia = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if(window.confirm("¿Borrar este archivo?")) {
-      await dbService.deleteMedia(id);
+      mockService.deleteMedia(id);
+      setMedia(mockService.getMedia(currentFolder || undefined));
     }
   };
 
@@ -103,7 +95,9 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
     }
   };
 
+  // Helper to get previews for folder icons
   const getFolderPreviews = (folderId: string) => {
+      const allMedia = mockService.getAllMedia();
       return allMedia.filter(m => m.folderId === folderId && m.type === MediaType.PHOTO).slice(0, 4);
   };
 
@@ -166,7 +160,7 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
                     <div className="absolute top-0 right-0 w-8 h-8 bg-stone-100 rounded-bl-2xl -z-10"></div>
                 </div>
                 <span className="font-bold text-stone-600 group-hover:text-rose-900 mt-3">{folder.name}</span>
-                <span className="text-xs text-stone-400">{allMedia.filter(m => m.folderId === folder.id).length} archivos</span>
+                <span className="text-xs text-stone-400">{mockService.getAllMedia().filter(m => m.folderId === folder.id).length} archivos</span>
                 </button>
             );
           })}

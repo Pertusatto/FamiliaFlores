@@ -1,5 +1,4 @@
 
-
 export enum UserRole {
   ADMIN = 'ADMIN',
   FAMILIA = 'FAMILIA',
@@ -129,7 +128,6 @@ export interface Question {
 }
 
 export interface QuizResult {
-  id?: string;
   userId: string;
   userName: string;
   score: number;

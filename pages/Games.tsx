@@ -1,9 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { User, Question, QuizResult, TreeMember, Post, User as AppUser } from '../types';
-import { dbService } from '../services/database';
+import { User, Question, QuizResult } from '../types';
+import { mockService } from '../services/mockService';
 import { Trophy, Play, CheckCircle, XCircle, BrainCircuit } from 'lucide-react';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../services/firebase';
 
 interface GamesProps {
   user: User;
@@ -19,21 +17,13 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
   const [leaderboard, setLeaderboard] = useState<QuizResult[]>([]);
 
   useEffect(() => {
-    const unsubscribe = dbService.subscribeToLeaderboard(setLeaderboard);
-    return () => unsubscribe();
+    setLeaderboard(mockService.getLeaderboard());
   }, []);
 
-  const generateQuiz = async () => {
-    setIsPlaying(true); // Show loading state implicitly or by UI
-    // Fetch fresh data for quiz
-    const memSnap = await getDocs(collection(db, "family_members"));
-    const postSnap = await getDocs(collection(db, "posts"));
-    const userSnap = await getDocs(collection(db, "users"));
-
-    const members = memSnap.docs.map(d => ({id: d.id, ...d.data()} as TreeMember));
-    const posts = postSnap.docs.map(d => ({id: d.id, ...d.data()} as Post));
-    const users = userSnap.docs.map(d => ({id: d.id, ...d.data()} as AppUser));
-
+  const generateQuiz = () => {
+    // "AI" Generation from mock data
+    const members = mockService.getTreeMembers();
+    const posts = mockService.getPosts();
     const newQuestions: Question[] = [];
 
     // Helper to shuffle array
@@ -80,7 +70,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
         // Guess author
         q.text = `¿Quién escribió la memoria que empieza con: "${snippet}"?`;
         q.correctAnswer = target.authorName;
-        const otherUsers = users.filter(u => u.name !== target.authorName).slice(0,3).map(u => u.name);
+        const otherUsers = mockService.getUsers().filter(u => u.name !== target.authorName).slice(0,3).map(u => u.name);
         q.options = shuffle([target.authorName, ...otherUsers]);
         
         newQuestions.push(q);
@@ -97,6 +87,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
     }
 
     setQuestions(shuffle(newQuestions).slice(0, 10));
+    setIsPlaying(true);
     setScore(0);
     setCurrentQuestionIndex(0);
     setShowResult(false);
@@ -114,15 +105,16 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
       }
   };
 
-  const finishQuiz = async (finalScore: number) => {
+  const finishQuiz = (finalScore: number) => {
       setShowResult(true);
       setIsPlaying(false);
-      await dbService.addScore({
+      mockService.addScore({
           userId: user.id,
           userName: user.name,
           score: finalScore,
-          date: '' // handled by DB
+          date: new Date().toISOString()
       });
+      setLeaderboard(mockService.getLeaderboard());
   };
 
   return (
@@ -206,7 +198,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
                </div>
                <div className="divide-y divide-zinc-50">
                    {leaderboard.map((entry, idx) => (
-                       <div key={entry.id || idx} className="p-6 flex items-center justify-between hover:bg-rose-50/30 transition-colors">
+                       <div key={idx} className="p-6 flex items-center justify-between hover:bg-rose-50/30 transition-colors">
                            <div className="flex items-center space-x-6">
                                <span className={`w-8 h-8 flex items-center justify-center rounded-full font-bold text-sm
                                    ${idx === 0 ? 'bg-yellow-100 text-yellow-700' : 
