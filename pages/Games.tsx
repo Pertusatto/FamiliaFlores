@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, Question, QuizResult } from '../types';
+import { User, Question, QuizResult, MediaType } from '../types';
 import { mockService } from '../services/mockService';
 import { Trophy, Play, CheckCircle, XCircle, BrainCircuit } from 'lucide-react';
 
@@ -24,13 +24,47 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
     // "AI" Generation from mock data
     const members = mockService.getTreeMembers();
     const posts = mockService.getPosts();
+    const media = mockService.getAllMedia().filter(m => m.type === MediaType.PHOTO);
     const newQuestions: Question[] = [];
 
     // Helper to shuffle array
     const shuffle = (array: any[]) => array.sort(() => Math.random() - 0.5);
 
-    // Generate 5 Genealogy Questions
-    for(let i=0; i<5; i++) {
+    // 1. Photo Questions from Tree (Who is this?) - Attempt to get 2
+    const membersWithPhoto = shuffle(members.filter(m => !!m.photoUrl));
+    for(let i=0; i<3 && i<membersWithPhoto.length; i++) {
+        const target = membersWithPhoto[i];
+        const others = shuffle(members.filter(m => m.id !== target.id).map(m => m.name)).slice(0, 3);
+        
+        newQuestions.push({
+            id: `q-p-${i}`,
+            text: '¿Quién es este familiar?',
+            imageUrl: target.photoUrl,
+            correctAnswer: target.name,
+            options: shuffle([target.name, ...others])
+        });
+    }
+
+    // 2. Photo Questions from Album (Title or Tag) - Attempt to get 2
+    const shuffledMedia = shuffle(media);
+    for(let i=0; i<3 && i<shuffledMedia.length; i++) {
+        const item = shuffledMedia[i];
+        // Guess the title
+        const otherTitles = shuffle(media.filter(m => m.id !== item.id).map(m => m.title)).slice(0, 3);
+        // Fallback for distractions if not enough media
+        while(otherTitles.length < 3) otherTitles.push("Recuerdo Familiar " + Math.random().toString().substr(2,3));
+
+        newQuestions.push({
+            id: `q-m-${i}`,
+            text: '¿Cuál es el título de este recuerdo?',
+            imageUrl: item.url,
+            correctAnswer: item.title,
+            options: shuffle([item.title, ...otherTitles])
+        });
+    }
+
+    // 3. Text Questions (Genealogy)
+    for(let i=0; i<4; i++) {
         if(members.length < 3) break;
         const target = members[Math.floor(Math.random() * members.length)];
         const type = Math.random();
@@ -59,13 +93,13 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
         if(q.text) newQuestions.push(q);
     }
 
-    // Generate 5 Memory Questions
-    for(let i=0; i<5; i++) {
+    // 4. Text Questions (Memories)
+    for(let i=0; i<2; i++) {
         if(posts.length === 0) break;
         const target = posts[Math.floor(Math.random() * posts.length)];
         const snippet = target.content.substring(0, 20) + "...";
         
-        let q: Question = { id: `q-m-${i}`, text: '', options: [], correctAnswer: '' };
+        let q: Question = { id: `q-mem-${i}`, text: '', options: [], correctAnswer: '' };
         
         // Guess author
         q.text = `¿Quién escribió la memoria que empieza con: "${snippet}"?`;
@@ -76,7 +110,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
         newQuestions.push(q);
     }
 
-    // Ensure we have 10 (fill with generic if not enough data)
+    // Ensure we have at least 10 (fill with generic if not enough data)
     while(newQuestions.length < 10) {
         newQuestions.push({
             id: `q-gen-${newQuestions.length}`,
@@ -121,7 +155,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
     <div className="p-6 space-y-8">
        <div className="flex justify-between items-center mb-8">
           <div>
-            <h2 className="text-4xl font-serif font-bold text-zinc-900">Juegos Familiares</h2>
+            <h2 className="text-4xl font-serif font-bold text-zinc-900">Reto Familiar</h2>
             <p className="text-zinc-500 mt-1">Demuestra cuánto conoces a los Flores.</p>
           </div>
           
@@ -140,23 +174,33 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
                        </div>
                        <h3 className="text-3xl font-serif font-bold text-zinc-800 mb-4">Trivia Familiar AI</h3>
                        <p className="text-zinc-500 mb-8 leading-relaxed">
-                           10 preguntas generadas automáticamente sobre nuestro árbol genealógico y las memorias compartidas. 
+                           10 preguntas generadas automáticamente sobre nuestro árbol genealógico, fotos y memorias. 
                            ¿Estás listo para el reto?
                        </p>
                        <button onClick={generateQuiz} className="bg-zinc-900 text-white px-10 py-4 rounded-full font-bold text-lg hover:bg-black transition-transform hover:scale-105 shadow-lg flex items-center mx-auto">
-                           <Play className="w-5 h-5 mr-2" /> Comenzar Quiz
+                           <Play className="w-5 h-5 mr-2" /> Comenzar Reto
                        </button>
                    </div>
                )}
 
                {isPlaying && questions.length > 0 && (
                    <div className="bg-white rounded-[2.5rem] p-10 border border-zinc-100 shadow-xl">
-                       <div className="flex justify-between items-center mb-8">
+                       <div className="flex justify-between items-center mb-6">
                            <span className="text-xs font-bold text-rose-500 uppercase tracking-widest bg-rose-50 px-3 py-1 rounded-full">Pregunta {currentQuestionIndex + 1} / {questions.length}</span>
                            <span className="text-zinc-400 font-serif italic text-sm">Puntos: {score}</span>
                        </div>
                        
-                       <h3 className="text-2xl font-serif font-bold text-zinc-900 mb-8 leading-snug min-h-[80px]">
+                       {questions[currentQuestionIndex].imageUrl && (
+                           <div className="w-full h-48 md:h-64 mb-6 rounded-2xl overflow-hidden bg-zinc-100 border border-zinc-200 shadow-inner flex items-center justify-center">
+                               <img 
+                                 src={questions[currentQuestionIndex].imageUrl} 
+                                 alt="Trivia Hint" 
+                                 className="h-full w-full object-contain bg-zinc-900" 
+                               />
+                           </div>
+                       )}
+                       
+                       <h3 className="text-2xl font-serif font-bold text-zinc-900 mb-8 leading-snug min-h-[60px]">
                            {questions[currentQuestionIndex].text}
                        </h3>
 
@@ -179,7 +223,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
                        <div className="w-24 h-24 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-6">
                            <Trophy className="w-12 h-12 text-emerald-500" />
                        </div>
-                       <h3 className="text-3xl font-serif font-bold text-zinc-800 mb-2">¡Quiz Completado!</h3>
+                       <h3 className="text-3xl font-serif font-bold text-zinc-800 mb-2">¡Reto Completado!</h3>
                        <p className="text-5xl font-bold text-rose-500 font-serif mb-6">{score} <span className="text-2xl text-zinc-300">/ 10</span></p>
                        
                        <div className="flex gap-4 justify-center">

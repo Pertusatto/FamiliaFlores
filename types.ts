@@ -8,7 +8,8 @@ export enum UserRole {
 
 export enum UserStatus {
   ACTIVE = 'Activo',
-  SUSPENDED = 'Suspendido'
+  SUSPENDED = 'Suspendido',
+  PENDING = 'Pendiente'
 }
 
 export enum RoomType {
@@ -66,6 +67,21 @@ export interface D3TreeNode extends TreeMember {
   children?: D3TreeNode[];
 }
 
+// Chronology
+export enum EventType {
+  VELEZ = 'VELEZ',
+  SPAIN = 'SPAIN',
+  FAMILY = 'FAMILY'
+}
+
+export interface HistoricalEvent {
+  id: string;
+  year: number;
+  title: string;
+  description: string;
+  type: EventType;
+}
+
 export enum MediaType {
   PHOTO = 'PHOTO',
   VIDEO = 'VIDEO',
@@ -85,9 +101,22 @@ export interface MediaItem {
   createdAt: string;
 }
 
+export enum FolderCategory {
+  GENERAL = 'General',
+  EVENTOS = 'Eventos',
+  HISTORIA = 'Historia',
+  VACACIONES = 'Vacaciones'
+}
+
 export interface MediaFolder {
   id: string;
   name: string;
+  category: string; 
+  description?: string; // Added
+  tags?: string[]; // Added
+  taggedMemberIds?: string[]; // Added
+  createdAt: string;
+  uploaderId: string; 
   parentId?: string; 
 }
 
@@ -110,9 +139,10 @@ export interface Post {
   id: string;
   userId: string;
   authorName: string;
-  title: string; // Added title
+  title: string; 
   content: string;
   tags: string[];
+  taggedMemberIds?: string[]; 
   mediaUrl?: string;
   mediaType?: MediaType;
   date: string;
@@ -125,6 +155,7 @@ export interface Question {
   text: string;
   options: string[];
   correctAnswer: string;
+  imageUrl?: string; 
 }
 
 export interface QuizResult {
@@ -149,4 +180,19 @@ export interface Podcast {
   audioBase64: string;
   createdAt: string;
   createdBy: string;
+}
+
+// Fundacion
+export interface FundacionFile {
+  name: string;
+  url: string;
+}
+
+export interface FundacionBlock {
+  id: string;
+  title?: string;
+  text?: string;
+  imageUrl?: string;
+  files?: FundacionFile[];
+  order: number;
 }

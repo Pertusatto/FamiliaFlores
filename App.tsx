@@ -10,6 +10,7 @@ import { Admin } from './pages/Admin';
 import { Album } from './pages/Album'; 
 import { Games } from './pages/Games';
 import { Gabinete } from './pages/Gabinete'; // New Import
+import { Fundacion } from './pages/Fundacion'; // New Import
 import { User, UserRole } from './types';
 import { mockService } from './services/mockService';
 
@@ -32,6 +33,10 @@ export default function App() {
 
   const navigate = (page: string) => {
     setCurrentPage(page);
+  };
+
+  const handleUserUpdate = (updatedUser: User) => {
+    setUser(updatedUser);
   };
 
   // Auth Guard: If not logged in, show Login
@@ -63,6 +68,8 @@ export default function App() {
         return <Gabinete user={user} />;
       case 'losvelez':
         return <LosVelez user={user} />;
+      case 'fundacion':
+        return <Fundacion user={user} />;
       case 'admin':
         if (user.role !== UserRole.ADMIN) return <div className="p-8 text-center text-rose-500 font-bold bg-white rounded-3xl">Acceso Restringido a Administradores</div>;
         return <Admin />;
@@ -77,6 +84,7 @@ export default function App() {
       onLogout={handleLogout} 
       currentPage={currentPage} 
       onNavigate={navigate}
+      onUserUpdate={handleUserUpdate}
     >
       {renderPage()}
     </Layout>

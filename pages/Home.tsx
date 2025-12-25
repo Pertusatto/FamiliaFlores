@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { User, UserRole, Announcement } from '../types';
 import { mockService } from '../services/mockService';
 import { Edit2, Save, Calendar as CalIcon, MapPin, Trash2, Plus, Image as ImageIcon, Gamepad2, Search } from 'lucide-react';
+import { RichText } from '../components/RichText';
 
 interface HomeProps {
   user: User;
@@ -92,7 +93,7 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
           { icon: CalIcon, label: 'Reservar', sub: 'Estancias', page: 'estancias', bg: 'bg-rose-50', text: 'text-rose-700' },
           { icon: MapPin, label: 'Los Vélez', sub: 'Entorno', page: 'losvelez', bg: 'bg-orange-50', text: 'text-orange-700' },
           { icon: ImageIcon, label: 'Álbum', sub: 'Fotos', page: 'album', bg: 'bg-stone-100', text: 'text-stone-600' },
-          ...(isFamily ? [{ icon: Gamepad2, label: 'Juegos', sub: 'Trivia', page: 'games', bg: 'bg-emerald-50', text: 'text-emerald-700' }] : []),
+          ...(isFamily ? [{ icon: Gamepad2, label: 'Reto Familiar', sub: 'Trivia', page: 'games', bg: 'bg-emerald-50', text: 'text-emerald-700' }] : []),
           ...(isAdmin ? [{ icon: Edit2, label: 'Gestión', sub: 'Admin', page: 'admin', bg: 'bg-stone-800', text: 'text-white' }] : [])
         ].map((item, idx) => (
           <button 
@@ -184,7 +185,7 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
                   </div>
                 </div>
               ) : (
-                <p className="text-stone-600 leading-relaxed text-lg">{ann.message}</p>
+                <RichText className="text-stone-600 leading-relaxed text-lg whitespace-pre-wrap" text={ann.message} />
               )}
 
               {isAdmin && editingId !== ann.id && (

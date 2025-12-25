@@ -3,7 +3,8 @@ import { User, UserRole, Booking, RoomType, BookingStatus, Announcement } from '
 import { mockService } from '../services/mockService';
 import { addDays, format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, isWithinInterval, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Check, X, Lock, Plus, CalendarOff, Trash2, ShieldAlert, Megaphone, Edit2, Save } from 'lucide-react';
+import { Check, X, Lock, Plus, CalendarOff, Trash2, ShieldAlert, Megaphone, Edit2, Save, Search } from 'lucide-react';
+import { RichText } from '../components/RichText';
 
 interface EstanciasProps {
   user: User;
@@ -12,12 +13,16 @@ interface EstanciasProps {
 export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [currentMonth, setCurrentMonth] = useState(new Date());
+  const [searchTerm, setSearchTerm] = useState('');
   
   const [selectedRooms, setSelectedRooms] = useState<RoomType[]>([]);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [feedback, setFeedback] = useState('');
   
+  // Editing State
+  const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
+
   // Admin State
   const [adminMode, setAdminMode] = useState<'BLOCK' | 'APPROVE' | null>(null);
 
@@ -69,41 +74,82 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       return;
     }
 
-    // Determine status based on who is booking and what mode we are in
-    let status = BookingStatus.PENDING;
-    if (isAdmin) {
-       status = adminMode === 'BLOCK' ? BookingStatus.BLOCKED : BookingStatus.CONFIRMED;
+    if (editingBookingId) {
+        // Update existing booking
+        const existing = bookings.find(b => b.id === editingBookingId);
+        if (existing) {
+            const updatedBooking: Booking = {
+                ...existing,
+                startDate: new Date(startDate).toISOString(),
+                endDate: new Date(endDate).toISOString(),
+                rooms: selectedRooms,
+                // If user updates their own pending request, keep it pending. Admin updates keep status (or set to confirmed if preferred, but usually keep current status unless explicitly changing it).
+                status: existing.status
+            };
+            mockService.updateBooking(updatedBooking);
+            setFeedback('Reserva actualizada correctamente.');
+        }
+        setEditingBookingId(null);
+    } else {
+        // Create new booking
+        let status = BookingStatus.PENDING;
+        if (isAdmin) {
+           status = adminMode === 'BLOCK' ? BookingStatus.BLOCKED : BookingStatus.CONFIRMED;
+        }
+
+        const newBooking: Booking = {
+          id: Math.random().toString(36).substr(2, 9),
+          userId: user.id,
+          userName: adminMode === 'BLOCK' ? 'ADMINISTRACIÓN' : user.name,
+          rooms: selectedRooms,
+          startDate: new Date(startDate).toISOString(),
+          endDate: new Date(endDate).toISOString(),
+          status: status,
+          createdAt: new Date().toISOString()
+        };
+        mockService.addBooking(newBooking);
+        setFeedback(adminMode === 'BLOCK' ? 'Periodo bloqueado correctamente.' : 'Solicitud enviada.');
     }
 
-    const newBooking: Booking = {
-      id: Math.random().toString(36).substr(2, 9),
-      userId: user.id,
-      userName: adminMode === 'BLOCK' ? 'ADMINISTRACIÓN' : user.name,
-      rooms: selectedRooms,
-      startDate: new Date(startDate).toISOString(),
-      endDate: new Date(endDate).toISOString(),
-      status: status,
-      createdAt: new Date().toISOString()
-    };
-
-    mockService.addBooking(newBooking);
     refreshBookings();
-    setFeedback(adminMode === 'BLOCK' ? 'Periodo bloqueado correctamente.' : 'Solicitud enviada.');
     setStartDate('');
     setEndDate('');
     setSelectedRooms([]);
   };
 
+  const handleEditBooking = (booking: Booking) => {
+      setEditingBookingId(booking.id);
+      setStartDate(booking.startDate.split('T')[0]);
+      setEndDate(booking.endDate.split('T')[0]);
+      setSelectedRooms(booking.rooms);
+      setFeedback('Editando reserva...');
+      // Ensure we are not in BLOCK mode if editing a normal reservation
+      if(booking.status !== BookingStatus.BLOCKED && adminMode === 'BLOCK') setAdminMode(null);
+  };
+
+  const handleDeleteBooking = (id: string) => {
+      if(window.confirm("¿Estás seguro de que quieres eliminar esta reserva permanentemente?")) {
+          mockService.deleteBooking(id);
+          refreshBookings();
+          // Reset edit state if we deleted the item being edited
+          if(editingBookingId === id) {
+              setEditingBookingId(null);
+              setStartDate('');
+              setEndDate('');
+              setSelectedRooms([]);
+          }
+      }
+  };
+
   const updateStatus = (id: string, status: BookingStatus) => {
-    if(status === BookingStatus.REJECTED && !window.confirm("¿Seguro que deseas rechazar/eliminar esta reserva?")) return;
+    if(status === BookingStatus.REJECTED && !window.confirm("¿Seguro que deseas rechazar esta reserva?")) return;
     mockService.updateBookingStatus(id, status);
     refreshBookings();
   };
 
   const deleteBlock = (id: string) => {
      if(window.confirm("¿Desbloquear este periodo?")) {
-        // In mock service we simulate delete by rejecting or filtering
-        mockService.updateBookingStatus(id, BookingStatus.REJECTED);
+        mockService.deleteBooking(id);
         refreshBookings();
      }
   }
@@ -142,6 +188,22 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
     setNewAnnTitle('');
     setNewAnnMessage('');
   };
+
+  const filteredBookings = bookings
+      .filter(b => {
+        if (isAdmin && adminMode === 'BLOCK') return b.status === BookingStatus.BLOCKED;
+        if (isAdmin && adminMode === 'APPROVE') return b.status === BookingStatus.PENDING;
+        if (isAdmin) return true; // Show all to admin if no mode
+        return b.userId === user.id; // Show own to user
+      })
+      .filter(b => {
+          const searchLower = searchTerm.toLowerCase();
+          return (
+              b.userName.toLowerCase().includes(searchLower) ||
+              b.status.toLowerCase().includes(searchLower) ||
+              b.rooms.some(r => r.toLowerCase().includes(searchLower))
+          );
+      });
 
   return (
     <div className="space-y-10 p-6">
@@ -282,7 +344,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                                 </div>
                                 </div>
                             ) : (
-                                <p className="text-zinc-600 text-sm leading-relaxed">{ann.message}</p>
+                                <RichText className="text-zinc-600 text-sm leading-relaxed whitespace-pre-wrap" text={ann.message} />
                             )}
                         </div>
                     ))}
@@ -314,9 +376,15 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
 
           {canBook && (
             <div className={`p-8 rounded-[2.5rem] shadow-sm border transition-colors ${adminMode === 'BLOCK' ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-zinc-100'}`}>
-              <h3 className={`text-2xl font-serif font-bold mb-6 ${adminMode === 'BLOCK' ? 'text-white' : 'text-zinc-800'}`}>
-                {adminMode === 'BLOCK' ? 'Bloquear Fechas' : (isAdmin ? 'Crear Reserva' : 'Solicitar Reserva')}
-              </h3>
+              <div className="flex justify-between items-start mb-6">
+                  <h3 className={`text-2xl font-serif font-bold ${adminMode === 'BLOCK' ? 'text-white' : 'text-zinc-800'}`}>
+                    {editingBookingId ? 'Editar Reserva' : (adminMode === 'BLOCK' ? 'Bloquear Fechas' : (isAdmin ? 'Crear Reserva' : 'Solicitar Reserva'))}
+                  </h3>
+                  {editingBookingId && (
+                      <button onClick={() => { setEditingBookingId(null); setStartDate(''); setEndDate(''); setSelectedRooms([]); }} className="text-xs font-bold text-red-500 underline">Cancelar</button>
+                  )}
+              </div>
+              
               <form onSubmit={handleBookingRequest} className="space-y-6">
                 <div>
                   <label className={`block text-xs font-bold uppercase tracking-widest mb-3 ${adminMode === 'BLOCK' ? 'text-zinc-400' : 'text-zinc-400'}`}>Habitaciones</label>
@@ -350,7 +418,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                 {feedback && <p className="text-sm text-zinc-900 font-bold bg-white p-3 rounded-xl text-center">{feedback}</p>}
 
                 <button type="submit" className={`w-full py-4 rounded-2xl font-bold text-lg transition-all shadow-xl ${adminMode === 'BLOCK' ? 'bg-white text-zinc-900 hover:bg-zinc-200' : 'bg-zinc-900 text-white hover:bg-black'}`}>
-                  {adminMode === 'BLOCK' ? 'Bloquear' : (isAdmin ? 'Confirmar' : 'Enviar')}
+                  {editingBookingId ? 'Actualizar' : (adminMode === 'BLOCK' ? 'Bloquear' : (isAdmin ? 'Confirmar' : 'Enviar'))}
                 </button>
               </form>
             </div>
@@ -361,14 +429,21 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
              <h3 className="font-serif font-bold text-lg text-zinc-800 mb-6">
                {isAdmin && adminMode === 'BLOCK' ? 'Bloqueos Activos' : (isAdmin && adminMode === 'APPROVE' ? 'Solicitudes Pendientes' : 'Mis Reservas')}
              </h3>
+             
+             {/* Search */}
+             <div className="relative mb-4">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+                <input
+                    type="text"
+                    placeholder="Buscar reservas..."
+                    value={searchTerm}
+                    onChange={e => setSearchTerm(e.target.value)}
+                    className="w-full pl-10 pr-4 py-3 bg-white border border-zinc-200 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-rose-200"
+                />
+             </div>
+
              <div className="space-y-4 max-h-[300px] overflow-y-auto pr-2">
-                {bookings
-                  .filter(b => {
-                    if (isAdmin && adminMode === 'BLOCK') return b.status === BookingStatus.BLOCKED;
-                    if (isAdmin && adminMode === 'APPROVE') return b.status === BookingStatus.PENDING;
-                    if (isAdmin) return true; // Show all to admin if no mode
-                    return b.userId === user.id; // Show own to user
-                  })
+                {filteredBookings
                   .sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
                   .map(b => (
                   <div key={b.id} className="p-5 rounded-2xl bg-white shadow-sm flex justify-between items-center group">
@@ -382,27 +457,34 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                      
                      {/* Action Buttons */}
                      <div className="flex gap-2">
-                        {isAdmin && adminMode === 'BLOCK' && b.status === BookingStatus.BLOCKED && (
-                           <button onClick={() => deleteBlock(b.id)} className="p-2 bg-zinc-200 text-zinc-700 rounded-full hover:bg-zinc-300"><Trash2 size={16}/></button>
-                        )}
+                        {/* Admin Approving */}
                         {isAdmin && adminMode === 'APPROVE' && b.status === BookingStatus.PENDING && (
                            <>
                              <button onClick={() => updateStatus(b.id, BookingStatus.CONFIRMED)} className="p-2 bg-rose-100 text-rose-700 rounded-full hover:bg-rose-200"><Check size={16}/></button>
                              <button onClick={() => updateStatus(b.id, BookingStatus.REJECTED)} className="p-2 bg-zinc-200 text-zinc-700 rounded-full hover:bg-zinc-300"><X size={16}/></button>
                            </>
                         )}
-                        {!isAdmin && b.status === BookingStatus.PENDING && (
-                            <button onClick={() => updateStatus(b.id, BookingStatus.REJECTED)} className="text-xs text-red-500 underline">Cancelar</button>
+                        
+                        {/* Edit/Delete for Admin or Author (Pending/Confirmed/Blocked) */}
+                        {((isAdmin) || (b.userId === user.id && b.status === BookingStatus.PENDING)) && (
+                            <>
+                                <button onClick={() => handleEditBooking(b)} className="p-2 bg-zinc-100 text-zinc-500 rounded-full hover:bg-zinc-200 hover:text-zinc-800 transition-colors" title="Editar">
+                                    <Edit2 size={14}/>
+                                </button>
+                                <button onClick={() => handleDeleteBooking(b.id)} className="p-2 bg-zinc-100 text-zinc-500 rounded-full hover:bg-red-50 hover:text-red-500 transition-colors" title="Eliminar">
+                                    <Trash2 size={14}/>
+                                </button>
+                            </>
+                        )}
+                        
+                        {/* Just delete/unlock if it's a block */}
+                        {isAdmin && adminMode === 'BLOCK' && b.status === BookingStatus.BLOCKED && !b.userId && (
+                           <button onClick={() => deleteBlock(b.id)} className="p-2 bg-zinc-200 text-zinc-700 rounded-full hover:bg-zinc-300"><Trash2 size={16}/></button>
                         )}
                      </div>
                   </div>
                 ))}
-                {bookings.filter(b => {
-                    if (isAdmin && adminMode === 'BLOCK') return b.status === BookingStatus.BLOCKED;
-                    if (isAdmin && adminMode === 'APPROVE') return b.status === BookingStatus.PENDING;
-                    if (isAdmin) return true;
-                    return b.userId === user.id;
-                }).length === 0 && (
+                {filteredBookings.length === 0 && (
                     <p className="text-sm text-zinc-400 italic text-center">No hay registros.</p>
                 )}
              </div>

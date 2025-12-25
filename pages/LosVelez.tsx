@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { UserRole, User, LosVelezContent } from '../types';
 import { mockService } from '../services/mockService';
-import { Edit3, Save, X, Image as ImageIcon } from 'lucide-react';
+import { Edit3, Save, X, Image as ImageIcon, Search, Plus, Trash2 } from 'lucide-react';
+import { RichText } from '../components/RichText';
 
 interface LosVelezProps {
   user: User;
@@ -11,6 +12,7 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
   const [content, setContent] = useState<LosVelezContent>(mockService.getVelezContent());
   const [isEditing, setIsEditing] = useState(false);
   const [editData, setEditData] = useState<LosVelezContent>(content);
+  const [searchTerm, setSearchTerm] = useState('');
 
   const canEdit = user.role === UserRole.ADMIN;
 
@@ -20,12 +22,30 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
     setIsEditing(false);
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      const url = URL.createObjectURL(e.target.files[0]);
+      const url = await mockService.uploadFile(e.target.files[0]);
       setEditData({...editData, heroImage: url});
     }
   };
+
+  const addHighlight = () => {
+      setEditData({
+          ...editData,
+          highlights: [...editData.highlights, { title: 'Nuevo Punto', desc: 'Descripción...' }]
+      });
+  };
+
+  const deleteHighlight = (index: number) => {
+      const newHighlights = [...editData.highlights];
+      newHighlights.splice(index, 1);
+      setEditData({ ...editData, highlights: newHighlights });
+  };
+
+  const filteredHighlights = (isEditing ? editData.highlights : content.highlights).filter(h => 
+    h.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    h.desc.toLowerCase().includes(searchTerm.toLowerCase())
+  );
 
   return (
     <div className="space-y-12 p-6">
@@ -51,7 +71,7 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
         
         {/* Edit Controls */}
         {canEdit && !isEditing && (
-          <button onClick={() => { setEditData(content); setIsEditing(true); }} className="absolute top-6 right-6 bg-white/20 backdrop-blur text-white p-3 rounded-full hover:bg-white hover:text-stone-900 transition-all">
+          <button onClick={() => { setEditData(content); setIsEditing(true); setSearchTerm(''); }} className="absolute top-6 right-6 bg-white/20 backdrop-blur text-white p-3 rounded-full hover:bg-white hover:text-stone-900 transition-all">
             <Edit3 className="w-5 h-5"/>
           </button>
         )}
@@ -79,22 +99,35 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
                   className="w-full h-40 p-4 rounded-2xl border border-rose-200 bg-white focus:outline-none focus:ring-2 focus:ring-rose-500 text-zinc-700"
                 />
               ) : (
-                <p className="text-zinc-700 leading-loose text-lg font-light font-serif">
-                  {content.description}
-                </p>
+                <RichText className="text-zinc-700 leading-loose text-lg font-light font-serif whitespace-pre-wrap" text={content.description} />
               )}
            </div>
 
            {/* Highlights Editable */}
            <div>
-              <h3 className="text-xl font-bold text-zinc-800 mb-6 px-2 font-serif">Puntos de Interés</h3>
+              <div className="flex justify-between items-center mb-6 px-2">
+                  <h3 className="text-xl font-bold text-zinc-800 font-serif">Puntos de Interés</h3>
+                  {!isEditing && (
+                      <div className="relative w-48">
+                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3 h-3 text-zinc-400" />
+                         <input 
+                            type="text" 
+                            placeholder="Buscar..." 
+                            value={searchTerm}
+                            onChange={e => setSearchTerm(e.target.value)}
+                            className="w-full pl-8 pr-3 py-2 bg-white border border-zinc-200 rounded-full text-xs focus:outline-none focus:ring-1 focus:ring-rose-200"
+                         />
+                      </div>
+                  )}
+              </div>
+
               <div className="space-y-4">
-                {(isEditing ? editData.highlights : content.highlights).map((h, i) => (
-                  <div key={i} className="flex items-start bg-white border border-zinc-100 p-6 rounded-3xl shadow-sm hover:shadow-md transition-shadow">
+                {filteredHighlights.map((h, i) => (
+                  <div key={i} className="flex items-start bg-white border border-zinc-100 p-6 rounded-3xl shadow-sm hover:shadow-md transition-shadow relative">
                     <span className="w-3 h-3 mt-2 bg-rose-400 rounded-full mr-5 flex-shrink-0"></span>
                     <div className="w-full">
                        {isEditing ? (
-                         <div className="space-y-2">
+                         <div className="space-y-2 pr-8">
                            <input 
                              value={h.title} 
                              onChange={e => {
@@ -113,6 +146,12 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
                              }}
                              className="w-full text-sm text-zinc-500 border-b border-zinc-200 focus:outline-none bg-transparent"
                            />
+                           <button 
+                                onClick={() => deleteHighlight(i)}
+                                className="absolute top-4 right-4 text-zinc-300 hover:text-red-500 transition-colors"
+                           >
+                               <Trash2 className="w-4 h-4"/>
+                           </button>
                          </div>
                        ) : (
                          <>
@@ -123,6 +162,14 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
                     </div>
                   </div>
                 ))}
+                {isEditing && (
+                    <button onClick={addHighlight} className="w-full py-4 border-2 border-dashed border-zinc-200 rounded-3xl text-zinc-400 font-bold hover:bg-zinc-50 hover:text-zinc-600 flex items-center justify-center">
+                        <Plus className="w-4 h-4 mr-2"/> Añadir Punto de Interés
+                    </button>
+                )}
+                {filteredHighlights.length === 0 && !isEditing && (
+                    <p className="text-zinc-400 italic text-center py-4">No se encontraron puntos de interés.</p>
+                )}
               </div>
            </div>
 

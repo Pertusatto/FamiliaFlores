@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
-import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2 } from 'lucide-react';
+import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera } from 'lucide-react';
+import { mockService } from '../services/mockService';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -8,16 +9,39 @@ interface LayoutProps {
   onLogout: () => void;
   currentPage: string;
   onNavigate: (page: string) => void;
+  onUserUpdate?: (user: User) => void;
 }
 
-const FamilyCrest = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 100 100" className={className} xmlns="http://www.w3.org/2000/svg">
-    {/* Empty Logo */}
-  </svg>
-);
-
-export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, currentPage, onNavigate }) => {
+export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, currentPage, onNavigate, onUserUpdate }) => {
   const [isSidebarOpen, setSidebarOpen] = useState(false);
+  const [logoUrl, setLogoUrl] = useState(mockService.getLogoUrl());
+
+  // Listen for potential logo changes (simplified)
+  useEffect(() => {
+      const interval = setInterval(() => {
+          const current = mockService.getLogoUrl();
+          if(current !== logoUrl) setLogoUrl(current);
+      }, 1000); // Check every second for logo updates in local storage from other components
+      return () => clearInterval(interval);
+  }, [logoUrl]);
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      const file = e.target.files[0];
+      const newUrl = await mockService.uploadFile(file);
+      mockService.updateLogoUrl(newUrl);
+      setLogoUrl(newUrl);
+    }
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (user && e.target.files && e.target.files[0]) {
+        const file = e.target.files[0];
+        const newUrl = await mockService.uploadFile(file);
+        mockService.updateUserAvatar(user.id, newUrl);
+        if (onUserUpdate) onUserUpdate({ ...user, avatar: newUrl });
+    }
+  };
 
   if (!user) return <>{children}</>;
 
@@ -53,8 +77,8 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       {/* Mobile Header */}
       <div className="lg:hidden fixed top-0 w-full bg-zinc-900 z-20 px-6 py-4 flex justify-between items-center shadow-md">
         <div className="flex items-center space-x-3">
-           <div className="w-8 h-8 rounded-full bg-white p-0.5 flex items-center justify-center">
-             <FamilyCrest className="w-full h-full" />
+           <div className="w-8 h-8 rounded-full bg-white p-0.5 flex items-center justify-center overflow-hidden">
+             <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover" />
            </div>
            <span className="font-serif text-xl font-bold text-white">Familia Flores</span>
         </div>
@@ -69,18 +93,46 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
         ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
       `}>
         {/* Header */}
-        <div className="flex flex-col items-center justify-center py-8 border-b border-zinc-50">
-          <div className="w-28 h-28 mb-4 rounded-full bg-rose-50 p-2 flex items-center justify-center shadow-sm border-2 border-white">
-             <FamilyCrest className="w-full h-full drop-shadow-md" />
+        <div className="flex flex-col items-center justify-center py-8 border-b border-zinc-50 relative group">
+          <div className="relative">
+            <div className="w-28 h-28 mb-4 rounded-full bg-rose-50 p-1 flex items-center justify-center shadow-sm border-2 border-white overflow-hidden">
+              <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover rounded-full" />
+            </div>
+            
+            {/* Admin Edit Logo Button */}
+            {user.role === UserRole.ADMIN && (
+              <label className="absolute bottom-4 right-0 p-2 bg-white rounded-full shadow-md border border-zinc-100 cursor-pointer hover:bg-zinc-50 hover:text-rose-500 transition-all opacity-0 group-hover:opacity-100 transform translate-y-2 group-hover:translate-y-0">
+                <input 
+                  type="file" 
+                  className="hidden" 
+                  accept="image/*" 
+                  onChange={handleLogoUpload}
+                />
+                <Camera className="w-4 h-4 text-zinc-500" />
+              </label>
+            )}
           </div>
+          
           <span className="font-serif text-2xl font-bold tracking-wide text-zinc-900">Familia Flores</span>
           <span className="text-[10px] text-zinc-400 uppercase tracking-[0.2em] mt-1">Portal Privado</span>
         </div>
 
         {/* User Profile */}
         <div className="px-6 py-6">
-          <div className="flex items-center space-x-4 bg-zinc-50 p-4 rounded-3xl border border-zinc-100">
-            <img src={user.avatar} alt="Profile" className="w-12 h-12 rounded-full border-2 border-white shadow-sm object-cover" />
+          <div className="flex items-center space-x-4 bg-zinc-50 p-4 rounded-3xl border border-zinc-100 relative group/profile">
+            <div className="relative">
+                <img src={user.avatar} alt="Profile" className="w-12 h-12 rounded-full border-2 border-white shadow-sm object-cover" />
+                {/* User Edit Avatar Button */}
+                <label className="absolute inset-0 flex items-center justify-center bg-black/40 text-white rounded-full opacity-0 group-hover/profile:opacity-100 cursor-pointer transition-opacity">
+                    <Camera size={16} />
+                    <input 
+                        type="file" 
+                        className="hidden" 
+                        accept="image/*" 
+                        onChange={handleAvatarUpload}
+                    />
+                </label>
+            </div>
             <div>
               <p className="text-sm font-bold text-zinc-900 font-serif">{user.name}</p>
               <p className="text-xs text-rose-600 font-bold uppercase tracking-widest">{user.role.toLowerCase()}</p>
@@ -93,10 +145,11 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
           <NavItem page="genealogy" icon={Users} label="Árbol Genealógico" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
           <NavItem page="album" icon={ImageIcon} label="Álbum Familiar" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
           <NavItem page="memories" icon={BookOpen} label="Memorias" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
-          <NavItem page="games" icon={Gamepad2} label="Juegos" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
+          <NavItem page="games" icon={Gamepad2} label="Reto Familiar" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
           <NavItem page="gabinete" icon={Mic2} label="Gabinete AI" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
           <NavItem page="losvelez" icon={Map} label="Los Vélez" />
           <NavItem page="estancias" icon={Calendar} label="Estancias" />
+          <NavItem page="fundacion" icon={Landmark} label="Fundación" />
           <NavItem page="admin" icon={Settings} label="Administración" restrictedTo={[UserRole.ADMIN]} />
         </nav>
 

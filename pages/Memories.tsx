@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { User, Post, MediaType } from '../types';
+import { User, Post, MediaType, UserRole, TreeMember } from '../types';
 import { mockService } from '../services/mockService';
-import { Image, Send, Tag, Sparkles, Paperclip, Video, FileText, Trash2 } from 'lucide-react';
+import { Image, Send, Tag, Sparkles, Paperclip, Video, FileText, Trash2, Search, Edit2, X, Save, CheckCircle, Users } from 'lucide-react';
+import { RichText } from '../components/RichText';
 
 interface MemoriesProps {
   user: User;
@@ -9,9 +10,15 @@ interface MemoriesProps {
 
 export const Memories: React.FC<MemoriesProps> = ({ user }) => {
   const [posts, setPosts] = useState<Post[]>([]);
+  const [treeMembers, setTreeMembers] = useState<TreeMember[]>([]);
+  
+  // Creation State
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
   const [newTags, setNewTags] = useState('');
+  const [taggedMembers, setTaggedMembers] = useState<string[]>([]);
+  
+  const [searchTerm, setSearchTerm] = useState('');
   
   const [mediaPreview, setMediaPreview] = useState<string | null>(null);
   const [currentMediaType, setCurrentMediaType] = useState<MediaType | null>(null);
@@ -19,15 +26,38 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
   // AI State
   const [isGenerating, setIsGenerating] = useState(false);
 
+  // Edit State
+  const [editingPost, setEditingPost] = useState<Post | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [editTaggedMembers, setEditTaggedMembers] = useState<string[]>([]);
+  const [editMediaPreview, setEditMediaPreview] = useState<string | null>(null);
+  const [editMediaType, setEditMediaType] = useState<MediaType | null>(null);
+
   useEffect(() => {
-    setPosts(mockService.getPosts(user.role));
+    refreshPosts();
+    setTreeMembers(mockService.getTreeMembers());
   }, [user.role]);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, type: MediaType) => {
+  const refreshPosts = () => {
+      setPosts(mockService.getPosts(user.role));
+  };
+
+  const canManagePost = (post: Post) => {
+      return user.role === UserRole.ADMIN || user.id === post.userId;
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: MediaType, isEditMode: boolean = false) => {
     if (e.target.files && e.target.files[0]) {
-      const url = URL.createObjectURL(e.target.files[0]);
-      setMediaPreview(url);
-      setCurrentMediaType(type);
+      const url = await mockService.uploadFile(e.target.files[0]);
+      if (isEditMode) {
+          setEditMediaPreview(url);
+          setEditMediaType(type);
+      } else {
+          setMediaPreview(url);
+          setCurrentMediaType(type);
+      }
     }
   };
 
@@ -52,12 +82,13 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
     if (!newContent || !newTitle) return;
 
     const post: Post = {
-      id: Math.random().toString(36).substr(2, 9),
+      id: Math.random().toString(36).substr(2, 9), // Should ideally come from service
       userId: user.id,
       authorName: user.name,
       title: newTitle,
       content: newContent,
       tags: newTags.split(',').map(t => t.trim()).filter(t => t),
+      taggedMemberIds: taggedMembers,
       mediaUrl: mediaPreview || undefined, // In real app, upload to storage
       mediaType: mediaPreview ? currentMediaType! : undefined,
       date: new Date().toISOString(),
@@ -65,13 +96,59 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
     };
 
     mockService.addPost(post);
-    setPosts(mockService.getPosts(user.role));
+    refreshPosts();
     setNewTitle('');
     setNewContent('');
     setNewTags('');
+    setTaggedMembers([]);
     setMediaPreview(null);
     setCurrentMediaType(null);
   };
+
+  const handleDeletePost = (id: string) => {
+      if(window.confirm("¿Seguro que quieres borrar este recuerdo?")) {
+          mockService.deletePost(id);
+          refreshPosts();
+      }
+  };
+
+  const handleOpenEdit = (post: Post) => {
+      setEditingPost(post);
+      setEditTitle(post.title);
+      setEditContent(post.content);
+      setEditTags(post.tags.join(', '));
+      setEditTaggedMembers(post.taggedMemberIds || []);
+      setEditMediaPreview(post.mediaUrl || null);
+      setEditMediaType(post.mediaType || null);
+  };
+
+  const handleUpdatePost = () => {
+      if (!editingPost || !editTitle || !editContent) return;
+      
+      const updatedPost: Post = {
+          ...editingPost,
+          title: editTitle,
+          content: editContent,
+          tags: editTags.split(',').map(t => t.trim()).filter(t => t),
+          taggedMemberIds: editTaggedMembers,
+          mediaUrl: editMediaPreview || undefined,
+          mediaType: editMediaType || undefined
+      };
+
+      mockService.updatePost(updatedPost);
+      refreshPosts();
+      setEditingPost(null);
+  };
+
+  const filteredPosts = posts.filter(post => {
+    const searchLower = searchTerm.toLowerCase();
+    return (
+      post.title.toLowerCase().includes(searchLower) ||
+      post.content.toLowerCase().includes(searchLower) ||
+      post.authorName.toLowerCase().includes(searchLower) ||
+      post.tags.some(tag => tag.toLowerCase().includes(searchLower))
+    );
+  });
 
   return (
     <div className="max-w-3xl mx-auto space-y-8 p-6">
@@ -105,6 +182,28 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
                 {isGenerating ? 'Mejorando texto...' : 'Mejorar con IA'}
              </button>
           )}
+
+          {/* Tagging Members */}
+          <div className="px-1">
+             <div className="flex items-center space-x-2 text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">
+                 <Users className="w-3 h-3"/>
+                 <span>Etiquetar Familiares</span>
+             </div>
+             <select onChange={(e) => {
+                if(e.target.value && !taggedMembers.includes(e.target.value)) setTaggedMembers([...taggedMembers, e.target.value])
+             }} className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-zinc-200 text-sm text-zinc-600 mb-2">
+                <option value="">Seleccionar familiar...</option>
+                {treeMembers.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+             </select>
+             <div className="flex flex-wrap gap-2">
+                {taggedMembers.map(id => (
+                   <span key={id} className="flex items-center text-xs bg-rose-50 text-rose-800 px-3 py-1 rounded-full border border-rose-100 font-bold">
+                       {treeMembers.find(m => m.id === id)?.name}
+                       <button type="button" onClick={() => setTaggedMembers(taggedMembers.filter(tid => tid !== id))} className="ml-2 hover:text-red-500"><X className="w-3 h-3"/></button>
+                   </span>
+                ))}
+             </div>
+          </div>
           
           {mediaPreview && (
             <div className="relative w-full bg-zinc-100 rounded-2xl overflow-hidden border border-zinc-200 mt-4">
@@ -164,17 +263,43 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
       </div>
 
       {/* Feed */}
-      <div className="space-y-8">
-        {posts.map(post => (
-          <div key={post.id} className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 overflow-hidden">
-            <div className="p-6 flex items-center space-x-4 border-b border-zinc-50">
-               <div className="w-12 h-12 bg-rose-50 rounded-full flex items-center justify-center font-bold text-rose-500 text-xl font-serif">
-                 {post.authorName[0]}
+      <div className="space-y-6">
+        {/* Search Bar */}
+        <div className="relative">
+          <input
+            type="text"
+            placeholder="Buscar memorias..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full pl-12 pr-4 py-3 bg-white border border-zinc-200 rounded-full text-zinc-600 focus:outline-none focus:ring-2 focus:ring-rose-200 shadow-sm"
+          />
+          <Search className="absolute left-4 top-3.5 w-5 h-5 text-zinc-400" />
+        </div>
+
+        {filteredPosts.map(post => (
+          <div key={post.id} className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 overflow-hidden relative group">
+            <div className="p-6 flex items-center justify-between border-b border-zinc-50">
+               <div className="flex items-center space-x-4">
+                    <div className="w-12 h-12 bg-rose-50 rounded-full flex items-center justify-center font-bold text-rose-500 text-xl font-serif">
+                        {post.authorName[0]}
+                    </div>
+                    <div>
+                        <p className="font-bold text-zinc-900 font-serif text-lg">{post.authorName}</p>
+                        <p className="text-xs text-zinc-400 uppercase tracking-widest">{new Date(post.date).toLocaleDateString()}</p>
+                    </div>
                </div>
-               <div>
-                 <p className="font-bold text-zinc-900 font-serif text-lg">{post.authorName}</p>
-                 <p className="text-xs text-zinc-400 uppercase tracking-widest">{new Date(post.date).toLocaleDateString()}</p>
-               </div>
+               
+               {/* Controls for Admin or Author */}
+               {canManagePost(post) && (
+                   <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                       <button onClick={() => handleOpenEdit(post)} className="p-2 text-zinc-400 hover:text-zinc-800 hover:bg-zinc-50 rounded-full transition-colors" title="Editar">
+                           <Edit2 className="w-4 h-4"/>
+                       </button>
+                       <button onClick={() => handleDeletePost(post.id)} className="p-2 text-zinc-400 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors" title="Eliminar">
+                           <Trash2 className="w-4 h-4"/>
+                       </button>
+                   </div>
+               )}
             </div>
             
             {post.mediaUrl && (
@@ -199,11 +324,32 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
 
             <div className="p-8">
               <h3 className="text-2xl font-serif font-bold text-zinc-900 mb-4">{post.title}</h3>
-              <p className="text-zinc-600 mb-6 whitespace-pre-wrap text-lg leading-relaxed font-serif">{post.content}</p>
-              <div className="flex flex-wrap gap-2">
-                {post.tags.map(tag => (
-                  <span key={tag} className="text-xs bg-zinc-100 text-zinc-600 px-3 py-1 rounded-full font-bold uppercase tracking-wide">#{tag}</span>
-                ))}
+              <RichText className="text-zinc-600 mb-6 whitespace-pre-wrap text-lg leading-relaxed font-serif" text={post.content} />
+              
+              <div className="space-y-3">
+                  {/* General Tags */}
+                  {post.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {post.tags.map(tag => (
+                          <span key={tag} className="text-xs bg-zinc-100 text-zinc-600 px-3 py-1 rounded-full font-bold uppercase tracking-wide">#{tag}</span>
+                        ))}
+                      </div>
+                  )}
+
+                  {/* Family Tags */}
+                  {post.taggedMemberIds && post.taggedMemberIds.length > 0 && (
+                      <div className="flex flex-wrap gap-2 items-center">
+                          <Users className="w-3 h-3 text-rose-400"/>
+                          {post.taggedMemberIds.map(tid => {
+                              const m = treeMembers.find(tm => tm.id === tid);
+                              return m ? (
+                                  <span key={tid} className="text-xs border border-rose-100 text-rose-500 px-2 py-0.5 rounded-full font-bold">
+                                      {m.name}
+                                  </span>
+                              ) : null;
+                          })}
+                      </div>
+                  )}
               </div>
             </div>
             
@@ -213,7 +359,104 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
             </div>
           </div>
         ))}
+        {filteredPosts.length === 0 && (
+          <div className="text-center py-10 text-zinc-400 italic">No se encontraron memorias.</div>
+        )}
       </div>
+
+      {/* Edit Modal */}
+      {editingPost && (
+          <div className="fixed inset-0 z-50 bg-zinc-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-[2.5rem] p-8 max-w-xl w-full shadow-2xl max-h-[90vh] overflow-y-auto">
+                  <div className="flex justify-between items-center mb-6">
+                      <h3 className="text-2xl font-serif font-bold text-zinc-900">Editar Memoria</h3>
+                      <button onClick={() => setEditingPost(null)} className="p-2 hover:bg-zinc-100 rounded-full text-zinc-500"><X className="w-5 h-5"/></button>
+                  </div>
+                  
+                  <div className="space-y-4">
+                      <div>
+                          <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Título</label>
+                          <input 
+                            value={editTitle} 
+                            onChange={e => setEditTitle(e.target.value)} 
+                            className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200"
+                          />
+                      </div>
+                      
+                      <div>
+                          <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Contenido</label>
+                          <textarea 
+                            value={editContent} 
+                            onChange={e => setEditContent(e.target.value)} 
+                            className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 h-40 resize-none"
+                          />
+                      </div>
+
+                      <div>
+                          <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Etiquetas</label>
+                          <input 
+                            value={editTags} 
+                            onChange={e => setEditTags(e.target.value)} 
+                            className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200"
+                            placeholder="Separadas por coma"
+                          />
+                      </div>
+
+                       {/* Edit Tagging Members */}
+                        <div>
+                            <div className="flex items-center space-x-2 text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">
+                                <Users className="w-3 h-3"/>
+                                <span>Etiquetar Familiares</span>
+                            </div>
+                            <select onChange={(e) => {
+                                if(e.target.value && !editTaggedMembers.includes(e.target.value)) setEditTaggedMembers([...editTaggedMembers, e.target.value])
+                            }} className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-zinc-200 text-sm text-zinc-600 mb-2">
+                                <option value="">Seleccionar familiar...</option>
+                                {treeMembers.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                            </select>
+                            <div className="flex flex-wrap gap-2">
+                                {editTaggedMembers.map(id => (
+                                <span key={id} className="flex items-center text-xs bg-rose-50 text-rose-800 px-3 py-1 rounded-full border border-rose-100 font-bold">
+                                    {treeMembers.find(m => m.id === id)?.name}
+                                    <button type="button" onClick={() => setEditTaggedMembers(editTaggedMembers.filter(tid => tid !== id))} className="ml-2 hover:text-red-500"><X className="w-3 h-3"/></button>
+                                </span>
+                                ))}
+                            </div>
+                        </div>
+
+                      {/* Edit Media Section */}
+                      <div>
+                        <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Archivo Adjunto</label>
+                        {editMediaPreview && (
+                            <div className="relative mb-4 bg-zinc-100 rounded-xl overflow-hidden h-32 flex items-center justify-center">
+                                {editMediaType === MediaType.PHOTO && <img src={editMediaPreview} className="h-full object-cover"/>}
+                                {editMediaType === MediaType.VIDEO && <video src={editMediaPreview} className="h-full"/>}
+                                {editMediaType === MediaType.DOCUMENT && <FileText className="w-10 h-10 text-zinc-400"/>}
+                                <button onClick={() => { setEditMediaPreview(null); setEditMediaType(null); }} className="absolute top-2 right-2 p-1 bg-black/50 text-white rounded-full hover:bg-red-500"><Trash2 className="w-4 h-4"/></button>
+                            </div>
+                        )}
+                        <div className="flex gap-2">
+                             <label className="flex-1 cursor-pointer bg-zinc-50 hover:bg-zinc-100 p-3 rounded-xl flex justify-center items-center text-zinc-500 transition-colors">
+                                <Image className="w-4 h-4 mr-2"/> Foto
+                                <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e, MediaType.PHOTO, true)} />
+                             </label>
+                             <label className="flex-1 cursor-pointer bg-zinc-50 hover:bg-zinc-100 p-3 rounded-xl flex justify-center items-center text-zinc-500 transition-colors">
+                                <Video className="w-4 h-4 mr-2"/> Video
+                                <input type="file" className="hidden" accept="video/*" onChange={(e) => handleFileUpload(e, MediaType.VIDEO, true)} />
+                             </label>
+                        </div>
+                      </div>
+                  </div>
+
+                  <div className="flex justify-end gap-3 mt-8">
+                      <button onClick={() => setEditingPost(null)} className="px-6 py-3 text-zinc-500 font-bold hover:text-zinc-900">Cancelar</button>
+                      <button onClick={handleUpdatePost} className="bg-zinc-900 text-white px-8 py-3 rounded-full font-bold shadow-lg hover:bg-black flex items-center">
+                          <Save className="w-4 h-4 mr-2"/> Guardar Cambios
+                      </button>
+                  </div>
+              </div>
+          </div>
+      )}
     </div>
   );
 };

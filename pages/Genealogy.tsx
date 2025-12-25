@@ -1,39 +1,84 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import * as d3 from 'd3';
 import { mockService } from '../services/mockService';
-import { TreeMember, UserRole } from '../types';
-import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon } from 'lucide-react';
+import { TreeMember, MediaItem, MediaType, HistoricalEvent, EventType, Post, UserRole } from '../types';
+import { GoogleGenAI } from '@google/genai';
+import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon, Calendar, MapPin, Users, ZoomIn, ZoomOut, ChevronRight, Clock, GitBranch, Search, MessageSquare, Sparkles, Send, Video, FileText, Camera, Trash2 } from 'lucide-react';
 
 export const Genealogy: React.FC = () => {
+  const [viewMode, setViewMode] = useState<'TREE' | 'TIMELINE'>('TREE');
+  
+  // -- Tree State --
   const svgRef = useRef<SVGSVGElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const [members, setMembers] = useState<TreeMember[]>([]);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
-  const [editMember, setEditMember] = useState<Partial<TreeMember>>({});
+  const [editForm, setEditForm] = useState<Partial<TreeMember>>({});
+  const [previewMedia, setPreviewMedia] = useState<MediaItem | null>(null);
+  const [zoomTransform, setZoomTransform] = useState<d3.ZoomTransform>(d3.zoomIdentity.translate(60, 40).scale(1));
+
+  // -- Member Detail View State --
+  const [activeTab, setActiveTab] = useState<'PROFILE' | 'GALLERY'>('PROFILE');
+
+  // -- Timeline State --
+  const [showVelezHistory, setShowVelezHistory] = useState(false);
+  const [showSpainHistory, setShowSpainHistory] = useState(false);
+  const [historicalEvents, setHistoricalEvents] = useState<HistoricalEvent[]>([]);
+  const [timelineSearch, setTimelineSearch] = useState('');
+  
+  // -- AI Context State --
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiAnswer, setAiAnswer] = useState('');
+  const [isAiThinking, setIsAiThinking] = useState(false);
 
   useEffect(() => {
-    const data = mockService.getTreeMembers();
-    setMembers(data);
-    drawTree();
-  }, [members.length, isEditing]);
+    refreshData();
+  }, []);
 
+  const refreshData = () => {
+    setMembers([...mockService.getTreeMembers()]);
+    setHistoricalEvents(mockService.getHistoricalEvents());
+  };
+
+  useEffect(() => {
+    if (viewMode === 'TREE' && members.length > 0) {
+      drawTree();
+    }
+  }, [members, viewMode]);
+
+  useEffect(() => {
+      // Reset tab when selection changes
+      if(selectedMemberId) setActiveTab('PROFILE');
+  }, [selectedMemberId]);
+
+  const selectedMember = useMemo(() => 
+    members.find(m => m.id === selectedMemberId), 
+  [selectedMemberId, members]);
+
+  // --- D3 DRAWING LOGIC (Tree View) ---
   const drawTree = () => {
-    if (!svgRef.current) return;
-    const width = 1000;
-    const height = 700;
+    if (!svgRef.current || !wrapperRef.current) return;
+    
+    const svg = d3.select(svgRef.current);
+    svg.selectAll("*").remove(); 
 
-    d3.select(svgRef.current).selectAll("*").remove();
+    const g = svg.append("g")
+        .attr("transform", zoomTransform.toString());
 
-    const svg = d3.select(svgRef.current)
-      .attr("width", "100%")
-      .attr("height", "100%")
-      .attr("viewBox", `0 0 ${width} ${height}`)
-      .append("g")
-      .attr("transform", "translate(60, 40)");
+    const zoom = d3.zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.1, 2])
+      .on("zoom", (event) => {
+        g.attr("transform", event.transform.toString());
+        setZoomTransform(event.transform);
+      });
 
-    // Define ClipPath for images
+    svg.call(zoom)
+       .call(zoom.transform, zoomTransform); 
+
     const defs = svg.append("defs");
     defs.append("clipPath")
-        .attr("id", "circle-clip")
+        .attr("id", "avatar-clip")
         .append("circle")
         .attr("r", 28)
         .attr("cx", 0)
@@ -41,310 +86,780 @@ export const Genealogy: React.FC = () => {
 
     const rootData = mockService.getHierarchicalTree();
     
-    // Adjust layout size to give more horizontal space for spouses
-    const treeLayout = d3.tree<any>().size([height - 100, width - 300]);
-    const root = d3.hierarchy(rootData);
-    treeLayout(root);
+    // Set to track members already rendered in the tree
+    const renderedIds = new Set<string>();
 
-    // LINKS
-    svg.selectAll(".link")
-      .data(root.links())
-      .enter()
-      .append("path")
-      .attr("class", "link")
-      .attr("fill", "none")
-      .attr("stroke", "#e4e4e7") // zinc-200
-      .attr("stroke-width", 1.5)
-      .attr("d", d3.linkHorizontal()
-        .x((d: any) => d.y)
-        .y((d: any) => d.x) as any
-      );
+    let maxTreeY = 0;
 
-    const node = svg.selectAll(".node")
-      .data(root.descendants())
-      .enter()
-      .append("g")
-      .attr("class", "node")
-      .attr("transform", (d: any) => `translate(${d.y},${d.x})`);
+    if(rootData) {
+        const treeLayout = d3.tree<any>().nodeSize([120, 350]); 
+        const root = d3.hierarchy(rootData);
+        treeLayout(root);
 
-    // --- MAIN MEMBER ---
+        // Mark descendants as rendered
+        root.descendants().forEach((d: any) => {
+            renderedIds.add(d.data.id);
+            if (d.x > maxTreeY) maxTreeY = d.x;
+            if (d.data.spouseId) renderedIds.add(d.data.spouseId);
+        });
 
-    // Node Circle Background
-    node.append("circle")
-      .attr("r", 30)
-      .style("fill", "white") 
-      .style("stroke", "#f43f5e") // rose-500
-      .style("stroke-width", 2)
-      .style("cursor", "pointer")
-      .on("click", (event, d: any) => handleNodeClick(d.data));
+        // Links
+        g.selectAll(".link")
+        .data(root.links())
+        .enter()
+        .append("path")
+        .attr("class", "link")
+        .attr("fill", "none")
+        .attr("stroke", "#e4e4e7") 
+        .attr("stroke-width", 2)
+        .attr("d", (d: any) => {
+            const hasSpouse = !!d.source.data.spouseId;
+            const sX = d.source.y + 190; 
+            const sY = hasSpouse ? d.source.x + 35 : d.source.x; 
+            const tX = d.target.y - 30; 
+            const tY = d.target.x;
+            return `M ${sX} ${sY} C ${(sX + tX) / 2} ${sY}, ${(sX + tX) / 2} ${tY}, ${tX} ${tY}`;
+        });
 
-    // Image (if available)
-    node.filter((d: any) => !!d.data.photoUrl)
+        // Nodes (Hierarchical)
+        const node = g.selectAll(".node")
+        .data(root.descendants())
+        .enter()
+        .append("g")
+        .attr("class", "node")
+        .attr("transform", (d: any) => `translate(${d.y},${d.x})`)
+        .style("cursor", "pointer")
+        .on("click", (event, d: any) => handleSelectMember(d.data.id));
+
+        renderNode(node);
+    }
+
+    // --- RENDER UNAFFILIATED MEMBERS ---
+    const unaffiliated = members.filter(m => !renderedIds.has(m.id));
+    if (unaffiliated.length > 0) {
+        const startY = maxTreeY + 200; // Position below the main tree
+        const nodesPerRow = 3;
+        const rowHeight = 120;
+        const colWidth = 350;
+
+        // Group label
+        if (rootData) {
+            g.append("text")
+                .attr("x", 0)
+                .attr("y", startY - 60)
+                .text("Miembros Sin Conexión")
+                .style("font-family", "serif")
+                .style("font-size", "18px")
+                .style("font-weight", "bold")
+                .style("fill", "#a1a1aa");
+        }
+
+        const orphanNodes = g.selectAll(".node-orphan")
+            .data(unaffiliated)
+            .enter()
+            .append("g")
+            .attr("class", "node node-orphan")
+            .attr("transform", (d, i) => {
+                const row = Math.floor(i / nodesPerRow);
+                const col = i % nodesPerRow;
+                return `translate(${col * colWidth}, ${startY + row * rowHeight})`;
+            })
+            .style("cursor", "pointer")
+            .on("click", (event, d: any) => handleSelectMember(d.id));
+
+        // Create a wrapper object structure compatible with renderNode
+        orphanNodes.each(function(d: any) {
+             const selection = d3.select(this);
+             const wrapper = { data: d }; // Mimic hierarchy structure
+             
+             // Reuse the pill style logic but apply directly
+              selection.append("rect")
+              .attr("x", -30).attr("y", -30).attr("width", 220).attr("height", 60).attr("rx", 30)
+              .attr("fill", "white")
+              .attr("stroke", d.id === selectedMemberId ? "#f43f5e" : "#e4e4e7")
+              .attr("stroke-width", d.id === selectedMemberId ? 3 : 1)
+              .style("filter", "drop-shadow(0 4px 6px rgb(0 0 0 / 0.05))");
+
+            selection.append("circle")
+              .attr("r", 28).attr("fill", "white").attr("stroke", "#f43f5e").attr("stroke-width", 2);
+
+            if (d.photoUrl) {
+                selection.append("image")
+                .attr("href", d.photoUrl).attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56)
+                .attr("clip-path", "url(#avatar-clip)");
+            } else {
+                selection.append("text").attr("dy", 6).attr("text-anchor", "middle")
+                .text(d.name.substring(0,2).toUpperCase())
+                .style("fill", "#18181b").style("font-size", "14px").style("font-family", "serif").style("font-weight", "bold");
+            }
+
+            selection.append("text")
+              .attr("dx", 40).attr("dy", 5)
+              .text(d.name)
+              .style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("font-weight", "bold").style("fill", "#18181b");
+              
+            selection.append("text")
+              .attr("dx", 40).attr("dy", 20)
+              .text(() => {
+                 const b = d.birthDate ? d.birthDate.split('-')[0] : '';
+                 const dd = d.deathDate ? d.deathDate.split('-')[0] : '';
+                 return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
+              })
+              .style("font-family", "'Lato', sans-serif").style("font-size", "11px").style("fill", "#71717a");
+        });
+    }
+
+    // --- CENTER THE GRAPH ---
+    // Wait for DOM update
+    setTimeout(() => {
+        if (!wrapperRef.current || !svgRef.current) return;
+        
+        try {
+            const bounds = (g.node() as SVGGElement).getBBox();
+            const parent = wrapperRef.current.getBoundingClientRect();
+            
+            if (bounds.width === 0 || bounds.height === 0) return;
+
+            const fullWidth = parent.width;
+            const fullHeight = parent.height;
+            
+            // Calculate scale to fit
+            const scale = Math.min(1, 0.9 / Math.max(bounds.width / fullWidth, bounds.height / fullHeight));
+            
+            // Calculate center translation
+            // We shift y down slightly (e.g. + 50px) to ensure title isn't covered if the tree is at the very top
+            const x = (fullWidth - scale * bounds.width) / 2 - scale * bounds.x;
+            const y = (fullHeight - scale * bounds.height) / 2 - scale * bounds.y + 80; 
+
+            const transform = d3.zoomIdentity.translate(x, y).scale(scale);
+            
+            svg.transition()
+               .duration(750)
+               .call(zoom.transform, transform);
+               
+        } catch (e) {
+            console.error("Error centering tree", e);
+        }
+    }, 100);
+
+  };
+
+  const renderNode = (selection: d3.Selection<any, any, any, any>) => {
+      // Background Pill
+      selection.append("rect")
+      .attr("x", -30).attr("y", -30).attr("width", 220).attr("height", 60).attr("rx", 30)
+      .attr("fill", "white")
+      .attr("stroke", (d: any) => d.data.id === selectedMemberId ? "#f43f5e" : "#e4e4e7")
+      .attr("stroke-width", (d: any) => d.data.id === selectedMemberId ? 3 : 1)
+      .style("filter", "drop-shadow(0 4px 6px rgb(0 0 0 / 0.05))");
+
+    // Avatar Circle Stroke
+    selection.append("circle")
+      .attr("r", 28).attr("fill", "white").attr("stroke", "#f43f5e").attr("stroke-width", 2);
+
+    // Avatar Image
+    selection.filter((d: any) => !!d.data.photoUrl)
         .append("image")
         .attr("href", (d: any) => d.data.photoUrl)
-        .attr("x", -28)
-        .attr("y", -28)
-        .attr("width", 56)
-        .attr("height", 56)
-        .attr("clip-path", "url(#circle-clip)")
-        .style("cursor", "pointer")
-        .on("click", (event, d: any) => handleNodeClick(d.data));
+        .attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56)
+        .attr("clip-path", "url(#avatar-clip)");
 
-    // Initials (if no image)
-    node.filter((d: any) => !d.data.photoUrl)
-      .append("text")
-      .attr("dy", 6)
-      .attr("text-anchor", "middle")
+    // Avatar Initials
+    selection.filter((d: any) => !d.data.photoUrl)
+      .append("text").attr("dy", 6).attr("text-anchor", "middle")
       .text((d: any) => d.data.name.substring(0,2).toUpperCase())
-      .style("fill", "#18181b") // zinc-900
-      .style("font-size", "14px")
-      .style("font-family", "serif")
-      .style("font-weight", "bold")
-      .style("pointer-events", "none");
+      .style("fill", "#18181b").style("font-size", "14px").style("font-family", "serif").style("font-weight", "bold");
 
-    // Name Label
-    node.append("text")
-      .attr("dy", 48)
-      .attr("x", 0)
-      .style("text-anchor", "middle")
-      .text((d: any) => d.data.name.split(' ')[0]) // Just first name for space
-      .style("font-family", "'Playfair Display', serif")
-      .style("font-size", "14px")
-      .style("font-weight", "bold")
-      .style("fill", "#18181b"); 
+    // Name
+    selection.append("text")
+      .attr("dx", 40).attr("dy", 5)
+      .text((d: any) => d.data.name)
+      .style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("font-weight", "bold").style("fill", "#18181b");
+      
+    // Dates
+    selection.append("text")
+      .attr("dx", 40).attr("dy", 20)
+      .text((d: any) => {
+         const b = d.data.birthDate ? d.data.birthDate.split('-')[0] : '';
+         const dd = d.data.deathDate ? d.data.deathDate.split('-')[0] : '';
+         return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
+      })
+      .style("font-family", "'Lato', sans-serif").style("font-size", "11px").style("fill", "#71717a");
 
-    // --- SPOUSE (If exists) ---
-    // Look up spouse from members list
-    const spouseNodes = node.filter((d: any) => !!d.data.spouseId && d.data.spouseId !== d.parent?.data?.id); // Basic check to avoid drawing up-links if graph was bidirectional
+    // Spouse
+    const nodesWithSpouse = selection.filter((d: any) => !!d.data.spouseId && d.data.spouseId !== d.parent?.data?.id);
+    nodesWithSpouse.append("line")
+        .attr("x1", 0).attr("y1", 0).attr("x2", 0).attr("y2", 70)
+        .attr("stroke", "#e4e4e7").attr("stroke-width", 2).attr("stroke-dasharray", "4 4").lower();
 
-    // Draw Connector Line
-    spouseNodes.append("line")
-        .attr("x1", 30)
-        .attr("y1", 0)
-        .attr("x2", 70) // 40px gap
-        .attr("y2", 0)
-        .style("stroke", "#fb7185") // rose-400
-        .style("stroke-width", 2);
-
-    const spouseGroup = spouseNodes.append("g")
-        .attr("transform", "translate(100, 0)"); // Shift 100px right
-
-    // Spouse Circle
-    spouseGroup.append("circle")
-      .attr("r", 30)
-      .style("fill", "white")
-      .style("stroke", "#fb7185")
-      .style("stroke-width", 2)
-      .style("cursor", "pointer")
-      .on("click", (event, d: any) => {
-         const spouse = members.find(m => m.id === d.data.spouseId);
-         if(spouse) handleNodeClick(spouse);
-      });
-
-    // Spouse Image (Trickier because D3 data is bound to main node. We need to fetch spouse details manually inside D3 loop, or rely on side-effect)
-    // We will use 'each' to fetch data
+    const spouseGroup = nodesWithSpouse.append("g").attr("transform", "translate(0, 70)");
+    
     spouseGroup.each(function(d: any) {
         const spouse = members.find(m => m.id === d.data.spouseId);
-        const g = d3.select(this);
-        
+        const gSpouse = d3.select(this); 
         if (spouse) {
+            gSpouse.append("rect").attr("x", -30).attr("y", -30).attr("width", 220).attr("height", 60).attr("rx", 30)
+            .attr("fill", "#fff1f2").attr("stroke", "#fb7185").attr("stroke-width", 1)
+            .style("cursor", "pointer")
+            .on("click", (e) => { e.stopPropagation(); handleSelectMember(spouse.id); });
+
             if (spouse.photoUrl) {
-                g.append("image")
-                .attr("href", spouse.photoUrl)
-                .attr("x", -28)
-                .attr("y", -28)
-                .attr("width", 56)
-                .attr("height", 56)
-                .attr("clip-path", "url(#circle-clip)")
-                .on("click", () => handleNodeClick(spouse));
+                gSpouse.append("image").attr("href", spouse.photoUrl).attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56)
+                .attr("clip-path", "url(#avatar-clip)").style("pointer-events", "none");
             } else {
-                g.append("text")
-                .attr("dy", 6)
-                .attr("text-anchor", "middle")
-                .text(spouse.name.substring(0,2).toUpperCase())
-                .style("fill", "#18181b")
-                .style("font-size", "14px")
-                .style("font-family", "serif")
-                .style("font-weight", "bold")
-                .style("pointer-events", "none");
+                 gSpouse.append("text").attr("dy", 6).attr("text-anchor", "middle").text(spouse.name.substring(0,2).toUpperCase())
+                .style("fill", "#be123c").style("font-size", "14px").style("font-weight", "bold").style("pointer-events", "none");
             }
-            // Spouse Name
-            g.append("text")
-            .attr("dy", 48)
-            .attr("text-anchor", "middle")
-            .text(spouse.name.split(' ')[0])
-            .style("font-family", "'Playfair Display', serif")
-            .style("font-size", "14px")
-            .style("font-weight", "bold")
-            .style("fill", "#52525b");
+            gSpouse.append("text").attr("dx", 40).attr("dy", 5).text(spouse.name).style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("fill", "#881337").style("font-weight", "bold").style("pointer-events", "none");
+            gSpouse.append("text").attr("dx", 40).attr("dy", 20).text("Cónyuge").style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#fb7185").style("pointer-events", "none");
         }
     });
-
-  };
-
-  const handleNodeClick = (member: TreeMember) => {
-    setEditMember(member);
-    setIsEditing(true);
-  };
-
-  const handleAddNew = () => {
-    setEditMember({ id: Date.now().toString() });
-    setIsEditing(true);
-  };
-
-  const handleAddChild = () => {
-    if(!editMember.id) return;
-    const parentId = editMember.id;
-    setEditMember({
-        id: Date.now().toString(),
-        fatherId: parentId 
-    });
   }
 
-  const handleAddSpouse = () => {
-    if(!editMember.id) return;
-    const spouseId = editMember.id;
-    setEditMember({
-        id: Date.now().toString(),
-        spouseId: spouseId
-    });
-  }
-
-  const handleSaveMember = () => {
-    if(!editMember.name || !editMember.id) return;
-    const exists = mockService.getTreeMembers().find(m => m.id === editMember.id);
-    if(exists) {
-        mockService.updateTreeMember(editMember as TreeMember);
-    } else {
-        mockService.addTreeMember(editMember as TreeMember);
-    }
-    setMembers([...mockService.getTreeMembers()]);
+  // --- MEMBER MANAGEMENT ---
+  const handleSelectMember = (id: string) => {
+    setSelectedMemberId(id);
     setIsEditing(false);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const url = URL.createObjectURL(e.target.files[0]);
-      setEditMember({...editMember, photoUrl: url});
+  const handleAddNew = (initialData: Partial<TreeMember> = {}) => {
+    const newId = Date.now().toString(); // Temporary ID until saved
+    setEditForm({ id: newId, ...initialData });
+    setSelectedMemberId(null); 
+    setIsEditing(true); 
+  };
+  
+  const handleEditCurrent = () => {
+    if (selectedMember) {
+        setEditForm({ ...selectedMember });
+        setIsEditing(true);
     }
   };
 
+  const handleSave = () => {
+    if (!editForm.name) return; // Allow save without ID initially, service handles it if new
+    
+    // Check if we need to update related members (bi-directional linking)
+    const newMember = editForm as TreeMember;
+    const exists = members.find(m => m.id === editForm.id);
+
+    if (exists) {
+        mockService.updateTreeMember(newMember);
+    } else {
+        mockService.addTreeMember(newMember);
+        // Bi-directional link handling for new members created via context
+        if (newMember.spouseId) {
+            const spouse = members.find(m => m.id === newMember.spouseId);
+            if(spouse) mockService.updateTreeMember({...spouse, spouseId: newMember.id});
+        }
+    }
+    
+    refreshData();
+    // After save, the member should be in the list. Select it.
+    // If it was a new member, mockService assigns an ID if not present, but here we used temp ID.
+    // In a real app, we'd wait for the ID from server.
+    setSelectedMemberId(newMember.id);
+    setIsEditing(false);
+  };
+
+  const handleDelete = () => {
+      if(!editForm.id) return;
+      if(window.confirm("¿Estás seguro de que quieres eliminar a este miembro del árbol? Esto eliminará sus conexiones.")) {
+          mockService.deleteTreeMember(editForm.id);
+          refreshData();
+          setSelectedMemberId(null);
+          setIsEditing(false);
+      }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      const url = await mockService.uploadFile(e.target.files[0]);
+      setEditForm({...editForm, photoUrl: url});
+    }
+  };
+
+  // --- DATA HELPERS ---
+  const getRelations = (member: TreeMember) => {
+    const father = members.find(m => m.id === member.fatherId);
+    const mother = members.find(m => m.id === member.motherId);
+    const spouse = members.find(m => m.id === member.spouseId);
+    const children = members.filter(m => m.fatherId === member.id || m.motherId === member.id);
+    return { father, mother, spouse, children };
+  };
+
+  const getTaggedMedia = (memberId: string) => {
+    return mockService.getAllMedia().filter(m => m.taggedMemberIds?.includes(memberId));
+  };
+  
+  const getTaggedPosts = (memberId: string) => {
+      return mockService.getPosts().filter(p => p.taggedMemberIds?.includes(memberId));
+  };
+
+  const calculateAge = (member: TreeMember) => {
+      if (!member.birthDate) return 'Desconocida';
+      const birth = new Date(member.birthDate);
+      const end = member.deathDate ? new Date(member.deathDate) : new Date();
+      const age = end.getFullYear() - birth.getFullYear();
+      return age + (member.deathDate ? ' años (fallecido)' : ' años');
+  };
+
+  const zoomIn = () => { if(svgRef.current) d3.select(svgRef.current).transition().call(d3.zoom().scaleBy as any, 1.2); };
+  const zoomOut = () => { if(svgRef.current) d3.select(svgRef.current).transition().call(d3.zoom().scaleBy as any, 0.8); };
+
+  // --- CHRONOLOGY & AI LOGIC ---
+
+  const askAiContext = async () => {
+      if(!aiQuestion) return;
+      setIsAiThinking(true);
+      try {
+          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || 'TEST_KEY' });
+          
+          let context = "Historia Familiar Flores (Vélez-Blanco):\n";
+          members.forEach(m => {
+              context += `- ${m.name} (Nació: ${m.birthDate || '?'}, Falleció: ${m.deathDate || '?'}). Bio: ${m.description || ''}.\n`;
+          });
+          context += "\nEventos Históricos:\n";
+          historicalEvents.forEach(h => {
+              context += `- ${h.year}: ${h.title} (${h.type}). ${h.description}\n`;
+          });
+
+          const response = await ai.models.generateContent({
+              model: 'gemini-3-flash-preview',
+              contents: `Contexto:\n${context}\n\nPregunta del usuario: ${aiQuestion}\n\nResponde de forma concisa, relacionando la vida de los familiares con los eventos históricos de su época.`,
+          });
+          setAiAnswer(response.text || "No pude encontrar una conexión histórica clara.");
+      } catch (e) {
+          console.error(e);
+          setAiAnswer("Error conectando con el oráculo histórico.");
+      } finally {
+          setIsAiThinking(false);
+      }
+  };
+
   return (
-    <div className="h-full flex flex-col p-6">
-       <div className="flex justify-between items-center mb-8">
-          <div>
-            <h2 className="text-4xl font-serif font-bold text-zinc-900">Árbol Genealógico</h2>
-            <p className="text-zinc-400 mt-1">Nuestras raíces y enlaces.</p>
-          </div>
-          <button onClick={handleAddNew} className="bg-zinc-900 text-white px-6 py-3 rounded-full font-bold shadow-lg hover:bg-black flex items-center transition-colors">
-             <Plus className="w-4 h-4 mr-2"/> Añadir
-          </button>
+    <div className="h-full flex flex-col relative bg-stone-50" ref={wrapperRef}>
+       {/* Top Bar Controls */}
+       <div className="absolute top-6 left-6 z-10 flex flex-col gap-4 pointer-events-none">
+           <div className="pointer-events-auto flex bg-white rounded-full p-1 shadow-md border border-zinc-100">
+               <button onClick={() => setViewMode('TREE')} className={`px-6 py-2 rounded-full text-sm font-bold transition-colors ${viewMode === 'TREE' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
+                   <GitBranch className="w-4 h-4 inline mr-2"/> Árbol
+               </button>
+               <button onClick={() => setViewMode('TIMELINE')} className={`px-6 py-2 rounded-full text-sm font-bold transition-colors ${viewMode === 'TIMELINE' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
+                   <Clock className="w-4 h-4 inline mr-2"/> Cronología
+               </button>
+           </div>
        </div>
 
-       <div className="flex-1 bg-white rounded-[2.5rem] border border-zinc-100 shadow-sm overflow-auto relative">
-         <svg ref={svgRef} className="w-full h-full min-w-[1000px] min-h-[700px]"></svg>
-         <div className="absolute bottom-6 right-6 text-xs text-zinc-400 bg-zinc-50/80 p-3 rounded-xl backdrop-blur-sm pointer-events-none">
-            Click en un nodo para ver detalles
-         </div>
-       </div>
+       {/* View-Specific Controls */}
+       {viewMode === 'TREE' && (
+           <div className="absolute top-6 right-6 z-10 flex gap-2">
+               <button onClick={zoomOut} className="bg-white p-3 rounded-full shadow-lg border border-zinc-100 hover:bg-zinc-50 text-zinc-600"><ZoomOut size={20}/></button>
+               <button onClick={zoomIn} className="bg-white p-3 rounded-full shadow-lg border border-zinc-100 hover:bg-zinc-50 text-zinc-600"><ZoomIn size={20}/></button>
+               <div className="w-px h-10 bg-zinc-300 mx-2"></div>
+               <button onClick={() => handleAddNew()} className="bg-zinc-900 text-white px-5 py-3 rounded-full font-bold shadow-lg hover:bg-black flex items-center transition-colors">
+                 <Plus className="w-5 h-5 mr-1"/> Añadir
+               </button>
+           </div>
+       )}
 
-       {isEditing && (
-         <div className="fixed inset-0 z-50 bg-zinc-900/40 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="bg-white rounded-[2rem] p-10 max-w-lg w-full shadow-2xl overflow-y-auto max-h-[90vh]">
-               <div className="flex justify-between items-center mb-8 border-b border-zinc-100 pb-4">
-                  <h3 className="text-3xl font-serif font-bold text-zinc-900">{editMember.name || 'Nuevo Miembro'}</h3>
-                  <button onClick={() => setIsEditing(false)} className="text-zinc-400 hover:text-zinc-800 p-2"><X/></button>
-               </div>
-               
-               {/* Quick Add Buttons if editing existing member */}
-               {mockService.getTreeMembers().find(m => m.id === editMember.id) && (
-                   <div className="flex gap-3 mb-6">
-                       <button onClick={handleAddChild} className="flex-1 py-3 bg-rose-50 text-rose-700 rounded-2xl text-xs font-bold flex items-center justify-center hover:bg-rose-100 transition-colors"><UserPlus className="w-4 h-4 mr-2"/> Añadir Hijo</button>
-                       <button onClick={handleAddSpouse} className="flex-1 py-3 bg-rose-50 text-rose-700 rounded-2xl text-xs font-bold flex items-center justify-center hover:bg-rose-100 transition-colors"><Heart className="w-4 h-4 mr-2"/> Añadir Cónyuge</button>
+       {/* --- TREE VIEW --- */}
+       {viewMode === 'TREE' && (
+           <div className="flex-1 overflow-hidden cursor-move touch-none">
+             <svg ref={svgRef} className="w-full h-full"></svg>
+           </div>
+       )}
+
+       {/* --- TIMELINE VIEW --- */}
+       {viewMode === 'TIMELINE' && (
+           <div className="flex-1 overflow-y-auto p-12 pt-24 flex gap-8 justify-center">
+               {/* ... (Timeline content remains same) ... */}
+               {/* Timeline Column */}
+               <div className="flex-1 max-w-4xl">
+                   <div className="bg-white rounded-[2.5rem] p-8 shadow-sm border border-zinc-100 mb-6">
+                       <div className="flex items-center justify-between mb-6">
+                           <h3 className="font-serif font-bold text-2xl text-zinc-900">Línea de Tiempo Familiar</h3>
+                           <div className="flex gap-4">
+                               <label className="flex items-center text-xs font-bold text-zinc-600 cursor-pointer">
+                                   <input type="checkbox" checked={showVelezHistory} onChange={e => setShowVelezHistory(e.target.checked)} className="mr-2 accent-rose-500"/> Historia Vélez
+                               </label>
+                               <label className="flex items-center text-xs font-bold text-zinc-600 cursor-pointer">
+                                   <input type="checkbox" checked={showSpainHistory} onChange={e => setShowSpainHistory(e.target.checked)} className="mr-2 accent-yellow-500"/> Historia España
+                               </label>
+                           </div>
+                       </div>
+                       
+                       <div className="relative mb-6">
+                           <Search className="absolute left-4 top-3.5 w-4 h-4 text-zinc-400"/>
+                           <input 
+                             type="text" 
+                             placeholder="Buscar eventos o personas..." 
+                             value={timelineSearch}
+                             onChange={e => setTimelineSearch(e.target.value)}
+                             className="w-full pl-10 pr-4 py-3 bg-zinc-50 rounded-full text-sm outline-none focus:ring-2 focus:ring-rose-200"
+                           />
+                       </div>
+
+                       {/* SVG Visualization of Timeline */}
+                       <div className="relative border-l-2 border-zinc-200 ml-4 space-y-8 pl-8 py-4">
+                           {/* Combine and Sort Events */}
+                           {[
+                               ...members.filter(m => m.birthDate).map(m => ({ 
+                                   year: parseInt(m.birthDate!.split('-')[0]), 
+                                   title: `Nacimiento de ${m.name}`, 
+                                   type: EventType.FAMILY, 
+                                   desc: m.description,
+                                   photo: m.photoUrl 
+                               })),
+                               ...(showVelezHistory ? historicalEvents.filter(h => h.type === EventType.VELEZ) : []),
+                               ...(showSpainHistory ? historicalEvents.filter(h => h.type === EventType.SPAIN) : [])
+                           ]
+                           .filter(e => e.title.toLowerCase().includes(timelineSearch.toLowerCase()))
+                           .sort((a,b) => a.year - b.year)
+                           .map((event, idx) => (
+                               <div key={idx} className="relative group">
+                                   <div className={`absolute -left-[41px] w-5 h-5 rounded-full border-4 border-white shadow-sm 
+                                       ${event.type === EventType.FAMILY ? 'bg-rose-500' : event.type === EventType.VELEZ ? 'bg-emerald-500' : 'bg-yellow-500'}`}
+                                   ></div>
+                                   <div className="bg-zinc-50 rounded-2xl p-6 hover:bg-white hover:shadow-md transition-all border border-transparent hover:border-zinc-100">
+                                       <div className="flex justify-between items-start">
+                                           <div>
+                                               <span className={`text-xs font-bold px-2 py-1 rounded-md mb-2 inline-block 
+                                                   ${event.type === EventType.FAMILY ? 'bg-rose-100 text-rose-700' : event.type === EventType.VELEZ ? 'bg-emerald-100 text-emerald-700' : 'bg-yellow-100 text-yellow-800'}`}>
+                                                   {event.year}
+                                               </span>
+                                               <h4 className="font-serif font-bold text-lg text-zinc-900">{event.title}</h4>
+                                               <p className="text-zinc-500 mt-1 text-sm leading-relaxed">{(event as any).desc || (event as any).description}</p>
+                                           </div>
+                                           {(event as any).photo && (
+                                               <img src={(event as any).photo} className="w-12 h-12 rounded-full object-cover border-2 border-white shadow-sm" alt=""/>
+                                           )}
+                                       </div>
+                                   </div>
+                               </div>
+                           ))}
+                       </div>
                    </div>
-               )}
-
-               <div className="space-y-6">
-                  {/* Avatar Upload */}
-                  <div className="flex items-center space-x-6">
-                      <div className="w-20 h-20 rounded-full bg-zinc-100 flex items-center justify-center overflow-hidden border border-zinc-200">
-                          {editMember.photoUrl ? (
-                              <img src={editMember.photoUrl} className="w-full h-full object-cover"/>
-                          ) : (
-                              <span className="text-zinc-300 font-serif text-2xl font-bold">{editMember.name?.[0]}</span>
-                          )}
-                      </div>
-                      <label className="cursor-pointer bg-zinc-900 text-white px-4 py-2 rounded-full text-xs font-bold hover:bg-black transition-colors flex items-center">
-                          <ImageIcon className="w-3 h-3 mr-2"/> Subir Foto
-                          <input type="file" className="hidden" accept="image/*" onChange={handlePhotoUpload}/>
-                      </label>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                     <div>
-                       <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Nombre</label>
-                       <input className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200" value={editMember.name || ''} onChange={e => setEditMember({...editMember, name: e.target.value})}/>
-                     </div>
-                     <div>
-                       <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Lugar Nacimiento</label>
-                       <input className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200" value={editMember.birthPlace || ''} onChange={e => setEditMember({...editMember, birthPlace: e.target.value})}/>
-                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                     <div>
-                       <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Fecha Nacimiento</label>
-                       <input type="date" className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200" value={editMember.birthDate || ''} onChange={e => setEditMember({...editMember, birthDate: e.target.value})}/>
-                     </div>
-                     <div>
-                       <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Fecha Fallecimiento</label>
-                       <input type="date" className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200" value={editMember.deathDate || ''} onChange={e => setEditMember({...editMember, deathDate: e.target.value})}/>
-                     </div>
-                  </div>
-
-                  <div>
-                     <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Lugar Fallecimiento</label>
-                     <input className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200" value={editMember.deathPlace || ''} onChange={e => setEditMember({...editMember, deathPlace: e.target.value})}/>
-                  </div>
-                  
-                  <div>
-                    <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Biografía</label>
-                    <textarea className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200 h-24" value={editMember.description || ''} onChange={e => setEditMember({...editMember, description: e.target.value})}/>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                        <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Padre</label>
-                        <select className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200 text-sm" value={editMember.fatherId || ''} onChange={e => setEditMember({...editMember, fatherId: e.target.value})}>
-                           <option value="">Ninguno</option>
-                           {members.filter(m => m.id !== editMember.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                        </select>
-                    </div>
-                    <div>
-                        <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Madre</label>
-                        <select className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200 text-sm" value={editMember.motherId || ''} onChange={e => setEditMember({...editMember, motherId: e.target.value})}>
-                           <option value="">Ninguno</option>
-                           {members.filter(m => m.id !== editMember.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                        </select>
-                    </div>
-                  </div>
-                  
-                   <div>
-                        <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Cónyuge</label>
-                        <select className="w-full p-4 bg-zinc-50 rounded-2xl border-none focus:ring-2 focus:ring-zinc-200 text-sm" value={editMember.spouseId || ''} onChange={e => setEditMember({...editMember, spouseId: e.target.value})}>
-                           <option value="">Ninguno</option>
-                           {members.filter(m => m.id !== editMember.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                        </select>
-                    </div>
                </div>
 
-               <div className="mt-10 flex justify-end">
-                  <button onClick={handleSaveMember} className="bg-zinc-900 text-white px-10 py-4 rounded-full font-bold shadow-lg hover:bg-black flex items-center transition-transform hover:scale-105">
-                    <Save className="w-4 h-4 mr-2"/> Guardar
-                  </button>
+               {/* AI Context Panel */}
+               <div className="w-80 flex flex-col gap-4">
+                   <div className="bg-white rounded-[2.5rem] p-6 shadow-sm border border-zinc-100 sticky top-24">
+                       <div className="flex items-center gap-2 mb-4 text-rose-500">
+                           <Sparkles className="w-5 h-5" />
+                           <h4 className="font-serif font-bold text-lg text-zinc-900">Contexto Histórico AI</h4>
+                       </div>
+                       <p className="text-xs text-zinc-500 mb-4 leading-relaxed">
+                           Pregunta cómo se entrelaza la vida de un familiar con la historia de su tiempo.
+                       </p>
+                       
+                       <textarea 
+                         className="w-full bg-zinc-50 p-4 rounded-xl text-sm mb-4 border-none focus:ring-2 focus:ring-rose-200 h-24 resize-none"
+                         placeholder="Ej: ¿Qué pasaba en España cuando nació el Abuelo Antonio?"
+                         value={aiQuestion}
+                         onChange={e => setAiQuestion(e.target.value)}
+                       />
+                       
+                       <button 
+                         onClick={askAiContext} 
+                         disabled={isAiThinking || !aiQuestion}
+                         className="w-full bg-zinc-900 text-white py-3 rounded-xl font-bold text-sm hover:bg-black transition-colors disabled:opacity-50 flex justify-center items-center"
+                       >
+                           {isAiThinking ? <Sparkles className="w-4 h-4 animate-spin"/> : 'Preguntar'}
+                       </button>
+
+                       {aiAnswer && (
+                           <div className="mt-6 pt-6 border-t border-zinc-100 animate-[fadeIn_0.5s_ease-out]">
+                               <p className="text-sm text-zinc-700 font-serif leading-relaxed italic bg-rose-50/50 p-4 rounded-xl border border-rose-100">
+                                   "{aiAnswer}"
+                               </p>
+                           </div>
+                       )}
+                   </div>
                </div>
-            </div>
-         </div>
+           </div>
+       )}
+
+       {/* PROFILE MODAL (View & Edit) */}
+       {(selectedMemberId || isEditing) && (
+           <div className="fixed inset-0 z-40 bg-zinc-900/30 backdrop-blur-sm flex justify-end">
+               <div className="w-full max-w-lg bg-white h-full shadow-2xl overflow-y-auto border-l border-zinc-200 animate-[slideIn_0.3s_ease-out]">
+                   {/* Modal Header Actions */}
+                   <div className="sticky top-0 bg-white/90 backdrop-blur z-20 border-b border-zinc-100 p-4 flex justify-between items-center">
+                       <button onClick={() => { setSelectedMemberId(null); setIsEditing(false); }} className="p-2 hover:bg-zinc-100 rounded-full text-zinc-400 hover:text-zinc-800 transition-colors">
+                           <X />
+                       </button>
+                       <div className="flex gap-2">
+                           {(!isEditing && selectedMemberId) && (
+                               <button onClick={handleEditCurrent} className="flex items-center px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 rounded-full text-xs font-bold transition-colors">
+                                   <Edit2 className="w-3 h-3 mr-2" /> Editar
+                               </button>
+                           )}
+                           {isEditing && (
+                               <>
+                                   {editForm.id && (
+                                       <button onClick={handleDelete} className="flex items-center px-4 py-2 bg-red-50 hover:bg-red-100 text-red-500 rounded-full text-xs font-bold transition-colors mr-2">
+                                           <Trash2 className="w-3 h-3 mr-2" /> Borrar
+                                       </button>
+                                   )}
+                                   <button onClick={handleSave} className="flex items-center px-6 py-2 bg-zinc-900 hover:bg-black text-white rounded-full text-xs font-bold transition-colors">
+                                       <Save className="w-3 h-3 mr-2" /> Guardar
+                                   </button>
+                               </>
+                           )}
+                       </div>
+                   </div>
+
+                   {/* EDIT MODE CONTENT */}
+                   {isEditing ? (
+                       <div className="p-8 space-y-6">
+                            <h3 className="text-2xl font-serif font-bold text-zinc-800">{editForm.id && members.find(m=>m.id===editForm.id) ? 'Editar Miembro' : 'Nuevo Miembro'}</h3>
+                            {/* ... (Existing edit form fields remain same) ... */}
+                            {/* Avatar Upload */}
+                            <div className="flex items-center space-x-6">
+                                <div className="w-24 h-24 rounded-full bg-zinc-100 flex items-center justify-center overflow-hidden border-4 border-zinc-50 shadow-inner">
+                                    {editForm.photoUrl ? (
+                                        <img src={editForm.photoUrl} className="w-full h-full object-cover"/>
+                                    ) : (
+                                        <ImageIcon className="w-8 h-8 text-zinc-300"/>
+                                    )}
+                                </div>
+                                <label className="cursor-pointer bg-white border border-zinc-200 text-zinc-700 px-4 py-2 rounded-full text-xs font-bold hover:bg-zinc-50 transition-colors flex items-center shadow-sm">
+                                    <ImageIcon className="w-3 h-3 mr-2"/> Cambiar Foto
+                                    <input type="file" className="hidden" accept="image/*" onChange={handlePhotoUpload}/>
+                                </label>
+                            </div>
+
+                            <div className="space-y-4">
+                                <div>
+                                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Nombre Completo</label>
+                                    <input className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 font-serif font-bold" value={editForm.name || ''} onChange={e => setEditForm({...editForm, name: e.target.value})}/>
+                                </div>
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Fecha Nacimiento</label>
+                                        <input type="date" className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.birthDate || ''} onChange={e => setEditForm({...editForm, birthDate: e.target.value})}/>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Lugar</label>
+                                        <input className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.birthPlace || ''} onChange={e => setEditForm({...editForm, birthPlace: e.target.value})}/>
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Fecha Fallecimiento</label>
+                                        <input type="date" className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.deathDate || ''} onChange={e => setEditForm({...editForm, deathDate: e.target.value})}/>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Lugar</label>
+                                        <input className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.deathPlace || ''} onChange={e => setEditForm({...editForm, deathPlace: e.target.value})}/>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Biografía</label>
+                                    <textarea className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm h-32" value={editForm.description || ''} onChange={e => setEditForm({...editForm, description: e.target.value})}/>
+                                </div>
+
+                                <div className="pt-4 border-t border-zinc-100">
+                                    <h4 className="font-serif font-bold text-zinc-800 mb-4">Relaciones</h4>
+                                    <div className="grid grid-cols-2 gap-4 mb-4">
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Padre</label>
+                                            <select className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.fatherId || ''} onChange={e => setEditForm({...editForm, fatherId: e.target.value})}>
+                                                <option value="">-- Seleccionar --</option>
+                                                {members.filter(m => m.id !== editForm.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Madre</label>
+                                            <select className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.motherId || ''} onChange={e => setEditForm({...editForm, motherId: e.target.value})}>
+                                                <option value="">-- Seleccionar --</option>
+                                                {members.filter(m => m.id !== editForm.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Cónyuge</label>
+                                            <select className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.spouseId || ''} onChange={e => setEditForm({...editForm, spouseId: e.target.value})}>
+                                                <option value="">-- Seleccionar --</option>
+                                                {members.filter(m => m.id !== editForm.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                       </div>
+                   ) : selectedMember ? (() => {
+                       const { father, mother, spouse, children } = getRelations(selectedMember);
+                       const taggedMedia = getTaggedMedia(selectedMember.id);
+                       const taggedPosts = getTaggedPosts(selectedMember.id);
+                       
+                       return (
+                           <div>
+                               {/* ... (Existing view mode code) ... */}
+                               {/* Hero Image / Avatar */}
+                               <div className="relative h-64 bg-zinc-900 flex items-center justify-center overflow-hidden">
+                                   {selectedMember.photoUrl ? (
+                                       <>
+                                           <img src={selectedMember.photoUrl} className="absolute inset-0 w-full h-full object-cover opacity-60 blur-xl scale-110"/>
+                                           <img src={selectedMember.photoUrl} className="relative w-40 h-40 rounded-full object-cover border-4 border-white shadow-2xl"/>
+                                       </>
+                                   ) : (
+                                       <div className="w-32 h-32 rounded-full bg-zinc-800 flex items-center justify-center text-4xl font-serif text-zinc-500 font-bold border-4 border-zinc-700">
+                                           {selectedMember.name[0]}
+                                       </div>
+                                   )}
+                                   <div className="absolute bottom-0 inset-x-0 h-20 bg-gradient-to-t from-white to-transparent"></div>
+                               </div>
+
+                               <div className="px-8 pb-8 -mt-10 relative">
+                                   <h2 className="text-3xl font-serif font-bold text-zinc-900 text-center mb-2">{selectedMember.name}</h2>
+                                   <div className="flex justify-center gap-4 text-sm font-bold text-zinc-500 mb-6">
+                                       <span className="flex items-center"><Calendar className="w-4 h-4 mr-1 text-rose-400"/> {selectedMember.birthDate?.split('-')[0] || '?'} - {selectedMember.deathDate?.split('-')[0] || 'Presente'}</span>
+                                       {selectedMember.birthPlace && <span className="flex items-center"><MapPin className="w-4 h-4 mr-1 text-rose-400"/> {selectedMember.birthPlace}</span>}
+                                   </div>
+
+                                   {/* Tabs */}
+                                   <div className="flex bg-zinc-100 p-1 rounded-xl mb-6">
+                                       <button onClick={() => setActiveTab('PROFILE')} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${activeTab === 'PROFILE' ? 'bg-white shadow-sm text-zinc-900' : 'text-zinc-500 hover:text-zinc-800'}`}>Perfil</button>
+                                       <button onClick={() => setActiveTab('GALLERY')} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${activeTab === 'GALLERY' ? 'bg-white shadow-sm text-zinc-900' : 'text-zinc-500 hover:text-zinc-800'}`}>
+                                            Recuerdos ({taggedMedia.length + taggedPosts.length})
+                                       </button>
+                                   </div>
+
+                                   {activeTab === 'PROFILE' && (
+                                       <>
+                                        {/* Data Grid */}
+                                        <div className="bg-zinc-50 rounded-2xl p-6 mb-8 border border-zinc-100">
+                                            <p className="font-serif text-zinc-600 leading-relaxed italic text-center">
+                                                "{selectedMember.description || 'Sin biografía disponible.'}"
+                                            </p>
+                                        </div>
+
+                                        {/* Add Relations Actions */}
+                                        <div className="mb-8 grid grid-cols-2 gap-2">
+                                            <button onClick={() => handleAddNew({ spouseId: selectedMember.id })} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center">
+                                                <Heart className="w-3 h-3 mr-2 text-rose-500"/> Añadir Cónyuge
+                                            </button>
+                                            <button onClick={() => handleAddNew({ fatherId: selectedMember.id })} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center">
+                                                <UserPlus className="w-3 h-3 mr-2 text-rose-500"/> Añadir Hijo
+                                            </button>
+                                            <button onClick={() => handleAddNew()} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center col-span-2">
+                                                <UserPlus className="w-3 h-3 mr-2 text-rose-500"/> Añadir Padre/Madre (Vincular manual)
+                                            </button>
+                                        </div>
+
+                                        {/* Relations Display */}
+                                        <div className="space-y-6">
+                                            <div>
+                                                <h4 className="font-bold text-zinc-900 mb-3 flex items-center uppercase text-xs tracking-widest"><Users className="w-4 h-4 mr-2 text-rose-500"/> Familia Inmediata</h4>
+                                                <div className="grid grid-cols-1 gap-3">
+                                                    {[
+                                                        { role: 'Padre', data: father },
+                                                        { role: 'Madre', data: mother },
+                                                        { role: 'Cónyuge', data: spouse }
+                                                    ].map(rel => rel.data ? (
+                                                        <button key={rel.data.id} onClick={() => handleSelectMember(rel.data!.id)} className="flex items-center p-3 rounded-xl bg-white border border-zinc-100 shadow-sm hover:shadow-md hover:border-rose-200 transition-all group text-left">
+                                                            <img src={rel.data.photoUrl || ''} className="w-10 h-10 rounded-full bg-zinc-200 object-cover mr-3"/>
+                                                            <div className="flex-1">
+                                                                <p className="font-bold text-zinc-800 text-sm group-hover:text-rose-600 transition-colors">{rel.data.name}</p>
+                                                                <p className="text-xs text-zinc-400">{rel.role}</p>
+                                                            </div>
+                                                            <ChevronRight className="w-4 h-4 text-zinc-300 group-hover:text-rose-400"/>
+                                                        </button>
+                                                    ) : null)}
+                                                    
+                                                    {children.length > 0 && (
+                                                        <div className="mt-2">
+                                                            <p className="text-xs font-bold text-zinc-400 mb-2 uppercase tracking-wide pl-1">Hijos ({children.length})</p>
+                                                            <div className="grid grid-cols-2 gap-2">
+                                                                    {children.map(child => (
+                                                                        <button key={child.id} onClick={() => handleSelectMember(child.id)} className="flex items-center p-2 rounded-xl bg-white border border-zinc-100 hover:bg-zinc-50 transition-colors text-left">
+                                                                            <div className="w-8 h-8 rounded-full bg-zinc-200 overflow-hidden mr-2 shrink-0">
+                                                                                {child.photoUrl && <img src={child.photoUrl} className="w-full h-full object-cover"/>}
+                                                                            </div>
+                                                                            <span className="text-xs font-bold text-zinc-700 truncate">{child.name.split(' ')[0]}</span>
+                                                                        </button>
+                                                                    ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+                                       </>
+                                   )}
+
+                                   {activeTab === 'GALLERY' && (
+                                       <div className="space-y-6">
+                                           {/* Tagged Media (Album) */}
+                                           <div>
+                                                <h4 className="font-bold text-zinc-900 mb-3 flex items-center uppercase text-xs tracking-widest"><Camera className="w-4 h-4 mr-2 text-rose-500"/> Multimedia</h4>
+                                                {taggedMedia.length > 0 ? (
+                                                    <div className="grid grid-cols-3 gap-2">
+                                                        {taggedMedia.map(item => (
+                                                            <button key={item.id} onClick={() => setPreviewMedia(item)} className="aspect-square rounded-xl overflow-hidden bg-zinc-100 hover:opacity-90 transition-opacity border border-zinc-200 relative group">
+                                                                {item.type === MediaType.PHOTO && <img src={item.url} className="w-full h-full object-cover"/>}
+                                                                {item.type === MediaType.VIDEO && <div className="w-full h-full flex items-center justify-center bg-black/10"><Video className="w-6 h-6 text-zinc-600"/></div>}
+                                                                {item.type === MediaType.DOCUMENT && <div className="w-full h-full flex items-center justify-center bg-rose-50"><FileText className="w-6 h-6 text-rose-400"/></div>}
+                                                                
+                                                                {item.type !== MediaType.PHOTO && (
+                                                                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 bg-black/20 transition-opacity">
+                                                                        <span className="text-[10px] font-bold text-white bg-black/50 px-2 rounded-full">{item.type}</span>
+                                                                    </div>
+                                                                )}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <p className="text-sm text-zinc-400 italic bg-zinc-50 p-4 rounded-xl text-center">No hay fotos o videos etiquetados.</p>
+                                                )}
+                                           </div>
+
+                                           {/* Tagged Memories (Posts) */}
+                                           <div>
+                                                <h4 className="font-bold text-zinc-900 mb-3 flex items-center uppercase text-xs tracking-widest"><MessageSquare className="w-4 h-4 mr-2 text-rose-500"/> Memorias Escritas</h4>
+                                                {taggedPosts.length > 0 ? (
+                                                    <div className="space-y-3">
+                                                        {taggedPosts.map(post => (
+                                                            <div key={post.id} className="bg-white border border-zinc-100 p-4 rounded-xl shadow-sm hover:bg-zinc-50 transition-colors">
+                                                                <h5 className="font-bold text-zinc-800 text-sm font-serif mb-1">{post.title}</h5>
+                                                                <p className="text-xs text-zinc-500 line-clamp-2 italic mb-2">"{post.content}"</p>
+                                                                <div className="flex justify-between items-center text-[10px] text-zinc-400 font-bold uppercase">
+                                                                    <span>Por: {post.authorName}</span>
+                                                                    <span>{new Date(post.date).toLocaleDateString()}</span>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <p className="text-sm text-zinc-400 italic bg-zinc-50 p-4 rounded-xl text-center">No aparece en ninguna memoria escrita.</p>
+                                                )}
+                                           </div>
+                                       </div>
+                                   )}
+                               </div>
+                           </div>
+                       );
+                   })() : null}
+               </div>
+           </div>
+       )}
+
+       {/* Lightbox Overlay for Album Photos */}
+       {previewMedia && (
+           <div className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]" onClick={() => setPreviewMedia(null)}>
+                <button className="absolute top-4 right-4 text-white/50 hover:text-white"><X size={32}/></button>
+                {previewMedia.type === MediaType.PHOTO && <img src={previewMedia.url} className="max-w-full max-h-[80vh] rounded-lg shadow-2xl" onClick={e => e.stopPropagation()}/>}
+                {previewMedia.type === MediaType.VIDEO && <video src={previewMedia.url} controls className="max-w-full max-h-[80vh] rounded-lg shadow-2xl" onClick={e => e.stopPropagation()}/>}
+                {previewMedia.type === MediaType.DOCUMENT && (
+                    <div className="bg-white p-8 rounded-xl text-center" onClick={e => e.stopPropagation()}>
+                        <FileText className="w-16 h-16 mx-auto mb-4 text-rose-500"/>
+                        <p className="font-bold mb-4">{previewMedia.title}</p>
+                        <a href={previewMedia.url} target="_blank" rel="noreferrer" className="bg-zinc-900 text-white px-6 py-2 rounded-full font-bold text-sm">Ver Documento</a>
+                    </div>
+                )}
+                <p className="mt-4 text-white font-serif font-bold text-xl">{previewMedia.title}</p>
+           </div>
        )}
     </div>
   );

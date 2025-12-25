@@ -3,6 +3,7 @@ import { User, ChatMessage, Podcast } from '../types';
 import { mockService } from '../services/mockService';
 import { GoogleGenAI, Modality } from "@google/genai";
 import { Mic2, Send, Sparkles, Play, Pause, Radio, MessageSquare, Loader2, Volume2, Save, ScrollText, Music } from 'lucide-react';
+import { RichText } from '../components/RichText';
 
 interface GabineteProps {
   user: User;
@@ -384,7 +385,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                                ? 'bg-zinc-800 text-white rounded-br-none' 
                                : 'bg-white text-zinc-800 border border-zinc-100 rounded-bl-none'
                            }`}>
-                               {msg.text}
+                               <RichText text={msg.text} />
                                <p className={`text-[10px] mt-2 opacity-50 font-sans ${msg.role === 'user' ? 'text-right' : 'text-left'}`}>
                                    {msg.timestamp.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
                                </p>
