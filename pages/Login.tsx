@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { UserRole, UserStatus, User } from '../types';
 import { mockService } from '../services/mockService';
-import { X, UserPlus, KeyRound, Mail, User as UserIcon, CheckCircle, AlertCircle, Edit2, Save, Loader2 } from 'lucide-react';
+import { authService } from '../services/authService';
+import { X, UserPlus, KeyRound, Mail, User as UserIcon, Loader2, Globe } from 'lucide-react';
 
 interface LoginProps {
   onLogin: (user: User) => void;
@@ -19,12 +20,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [modalMessage, setModalMessage] = useState<{type: 'success' | 'error', text: string} | null>(null);
 
-  // Logo Edit State
-  const [isEditingLogo, setIsEditingLogo] = useState(false);
-  const [newLogoUrl, setNewLogoUrl] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-  const [showAdminAuth, setShowAdminAuth] = useState(false);
-
   // Forms State
   const [reqName, setReqName] = useState('');
   const [reqEmail, setReqEmail] = useState('');
@@ -36,23 +31,62 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
     mockService.getLogoUrl().then(setLogoUrl);
   }, []);
 
+  const handleLoginSuccess = (user: User) => {
+      if (user.status === UserStatus.SUSPENDED) {
+          setError('Tu cuenta ha sido suspendida temporalmente. Contacta al administrador.');
+          return;
+      }
+      onLogin(user);
+  };
+
+  const handleGoogleLogin = async () => {
+      setLoading(true);
+      setError('');
+      try {
+          const user = await authService.loginWithGoogle();
+          handleLoginSuccess(user);
+      } catch (err: any) {
+          console.error(err);
+          // Fallback to mock logic mostly irrelevant for Google, but handle API key error gracefully
+          if(err.code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.' || err.message?.includes('api-key-not-valid')) {
+             setError("Error de configuración: API Key inválida. Contacte al administrador.");
+          } else {
+             setError('Error al iniciar sesión con Google.');
+          }
+      } finally {
+          setLoading(false);
+      }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError('');
     
     try {
+        // TRY FIREBASE FIRST
+        try {
+            const user = await authService.loginWithEmail(email, password);
+            handleLoginSuccess(user);
+            return;
+        } catch (firebaseErr: any) {
+            // Handle specific Firebase configuration errors gracefully
+            if (firebaseErr.code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.' || 
+                firebaseErr.message?.includes('api-key-not-valid') ||
+                firebaseErr.code === 'auth/operation-not-allowed') {
+               console.warn("Firebase config invalid, falling back to mock.");
+               // Fall through to Mock Service
+            } else if (firebaseErr.code === 'auth/invalid-credential' || firebaseErr.code === 'auth/user-not-found' || firebaseErr.code === 'auth/wrong-password') {
+               // This is a genuine login error, but we fall through to mock service check just in case it's a mock user
+            } else {
+                console.warn("Firebase Auth Error:", firebaseErr);
+            }
+        }
+
+        // FALLBACK TO MOCK SERVICE
         const user = await mockService.login(email, password);
         if (user) {
-          if (user.status === UserStatus.SUSPENDED) {
-              setError('Tu cuenta ha sido suspendida temporalmente. Contacta al administrador.');
-              return;
-          }
-          if (user.status === UserStatus.PENDING) {
-              setError('Tu solicitud está pendiente de aprobación por el administrador.');
-              return;
-          }
-          onLogin(user);
+          handleLoginSuccess(user);
         } else {
           setError('Credenciales incorrectas o usuario no encontrado.');
         }
@@ -72,48 +106,39 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
         return;
     }
 
-    const users = await mockService.getUsers();
-    if(users.find(u => u.email === reqEmail)) {
-        setModalMessage({ type: 'error', text: 'Este correo electrónico ya está registrado.' });
-        return;
+    try {
+        // Try Firebase Registration
+        await authService.register(reqName, reqEmail, reqPassword);
+        setModalMessage({ type: 'success', text: '¡Cuenta creada! Espera la aprobación del administrador.' });
+        
+        // Notify Admin (Mock)
+        await mockService.sendAdminNotification(
+            `Nueva Solicitud de Acceso: ${reqName}`,
+            `El usuario ${reqName} (${reqEmail}) se ha registrado mediante Firebase.`
+        );
+    } catch (err: any) {
+        // If Firebase fails (e.g. config error), use Mock
+        const users = await mockService.getUsers();
+        if(users.find(u => u.email === reqEmail)) {
+            setModalMessage({ type: 'error', text: 'Este correo electrónico ya está registrado.' });
+            return;
+        }
+        await mockService.addUser({
+            id: Date.now().toString(),
+            name: reqName,
+            email: reqEmail,
+            password: reqPassword,
+            role: UserRole.FAMILIA,
+            status: UserStatus.PENDING,
+            avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(reqName)}&background=random`
+        });
+        setModalMessage({ type: 'success', text: '¡Solicitud enviada! (Modo Demo)' });
     }
-
-    const newUser: User = {
-        id: Date.now().toString(),
-        name: reqName,
-        email: reqEmail,
-        password: reqPassword,
-        role: UserRole.FAMILIA,
-        status: UserStatus.PENDING, 
-        avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(reqName)}&background=random`
-    };
-
-    await mockService.addUser(newUser);
-    setModalMessage({ type: 'success', text: '¡Solicitud enviada! El administrador revisará tu petición.' });
-    
-    await mockService.sendAdminNotification(
-        `Nueva Solicitud de Acceso: ${reqName}`,
-        `El usuario ${reqName} (${reqEmail}) ha solicitado acceso al portal.`
-    );
 
     setReqName('');
     setReqEmail('');
     setReqPassword('');
     setReqConfirmPassword('');
-  };
-
-  const handleForgotPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const users = await mockService.getUsers();
-    const user = users.find(u => u.email === forgotEmail);
-    
-    if(user && user.status === UserStatus.ACTIVE) {
-        setModalMessage({ type: 'success', text: `Hemos enviado un recordatorio a ${forgotEmail}. (Demo: Tu contraseña es '${user.password}')` });
-    } else if (user && (user.status === UserStatus.SUSPENDED || user.status === UserStatus.PENDING)) {
-        setModalMessage({ type: 'error', text: 'Esta cuenta no está activa. Contacta con administración.' });
-    } else {
-        setModalMessage({ type: 'error', text: 'No encontramos ninguna cuenta activa con este correo.' });
-    }
   };
 
   const closeModal = () => {
@@ -127,72 +152,41 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
       setForgotEmail('');
   };
 
-  const handleLogoEditClick = () => {
-      if(isEditingLogo) {
-          setIsEditingLogo(false);
-          setShowAdminAuth(false);
-          setAdminPassword('');
-      } else {
-          setShowAdminAuth(true);
-      }
-  };
-
-  const verifyAdminAndEdit = () => {
-      if(adminPassword === 'admin') {
-          setShowAdminAuth(false);
-          setIsEditingLogo(true);
-          setNewLogoUrl(logoUrl);
-      } else {
-          alert('Contraseña incorrecta');
-      }
-  };
-
-  const saveLogo = async () => {
-      if(newLogoUrl) {
-          await mockService.updateLogoUrl(newLogoUrl);
-          setLogoUrl(newLogoUrl);
-          setIsEditingLogo(false);
-      }
-  };
-
   return (
     <div className="min-h-screen flex items-center justify-center bg-stone-50 px-4 relative">
       <div className="max-w-md w-full bg-white rounded-[2rem] shadow-xl overflow-hidden border border-stone-100 relative z-10">
         <div className="bg-rose-50 py-12 px-8 text-center border-b border-rose-100 flex flex-col items-center relative group">
           <div className="w-32 h-32 mb-6 rounded-full bg-white p-2 shadow-lg border-4 border-white overflow-hidden flex items-center justify-center relative">
              {logoUrl ? <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover rounded-full" /> : <div className="animate-pulse bg-gray-200 w-full h-full rounded-full"></div>}
-             <button 
-                onClick={handleLogoEditClick}
-                className="absolute bottom-1 right-1 bg-white shadow-md p-1.5 rounded-full text-stone-400 hover:text-stone-800 opacity-0 group-hover:opacity-100 transition-opacity"
-                title="Editar Logo (Admin)"
-             >
-                 <Edit2 size={12}/>
-             </button>
           </div>
           
-          {showAdminAuth && (
-              <div className="absolute inset-0 bg-white/95 backdrop-blur z-20 flex flex-col items-center justify-center p-6 animate-[fadeIn_0.2s_ease-out]">
-                  <h4 className="font-bold text-stone-800 mb-2">Acceso Admin</h4>
-                  <input type="password" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} className="border p-2 rounded mb-2 w-full text-center" placeholder="Contraseña"/>
-                  <button onClick={verifyAdminAndEdit} className="bg-stone-900 text-white px-4 py-2 rounded text-xs font-bold w-full">Verificar</button>
-                  <button onClick={() => setShowAdminAuth(false)} className="mt-2 text-xs text-stone-400 underline">Cancelar</button>
-              </div>
-          )}
-          
-          {isEditingLogo && (
-               <div className="absolute inset-0 bg-white/95 backdrop-blur z-20 flex flex-col items-center justify-center p-6 animate-[fadeIn_0.2s_ease-out]">
-                  <h4 className="font-bold text-stone-800 mb-2">Nuevo URL del Logo</h4>
-                  <input value={newLogoUrl} onChange={e => setNewLogoUrl(e.target.value)} className="border p-2 rounded mb-2 w-full text-xs" placeholder="https://..."/>
-                  <button onClick={saveLogo} className="bg-rose-500 text-white px-4 py-2 rounded text-xs font-bold w-full flex items-center justify-center"><Save size={12} className="mr-2"/> Guardar</button>
-                  <button onClick={() => setIsEditingLogo(false)} className="mt-2 text-xs text-stone-400 underline">Cancelar</button>
-              </div>
-          )}
-
           <h1 className="text-4xl font-serif font-bold text-stone-800 mb-2 tracking-wide">Familia Flores</h1>
           <p className="text-stone-500 text-xs tracking-[0.2em] uppercase">Portal Privado</p>
         </div>
         
         <div className="p-10">
+          <div className="mb-6">
+              <button 
+                type="button" 
+                onClick={handleGoogleLogin}
+                disabled={loading}
+                className="w-full bg-white border border-stone-200 text-stone-700 py-3 rounded-2xl font-bold flex items-center justify-center hover:bg-stone-50 transition-colors shadow-sm mb-4"
+              >
+                  {loading ? <Loader2 className="animate-spin w-5 h-5"/> : (
+                      <>
+                        <Globe className="w-5 h-5 mr-3 text-blue-500" /> 
+                        Acceder con Google
+                      </>
+                  )}
+              </button>
+              
+              <div className="relative flex py-2 items-center">
+                  <div className="flex-grow border-t border-stone-100"></div>
+                  <span className="flex-shrink-0 mx-4 text-stone-300 text-xs font-bold uppercase">O usa tu correo</span>
+                  <div className="flex-grow border-t border-stone-100"></div>
+              </div>
+          </div>
+
           <form onSubmit={handleSubmit} className="space-y-6">
             <div>
               <label className="block text-sm font-bold text-stone-600 mb-2 font-serif">Correo Electrónico</label>
@@ -240,7 +234,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                 onClick={() => setShowRequestModal(true)}
                 className="text-sm text-stone-800 font-bold hover:text-rose-600 hover:underline font-serif flex items-center justify-center w-full"
             >
-                <UserPlus className="w-4 h-4 mr-2" /> Solicitar Cuenta
+                <UserPlus className="w-4 h-4 mr-2" /> Crear Cuenta
             </button>
           </div>
         </div>
@@ -256,7 +250,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                       <div className="w-16 h-16 bg-rose-50 rounded-full flex items-center justify-center mx-auto mb-4">
                           <UserPlus className="w-8 h-8 text-rose-500"/>
                       </div>
-                      <h3 className="text-2xl font-serif font-bold text-stone-800">Solicitar Acceso</h3>
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">Crear Cuenta</h3>
                       <p className="text-stone-500 text-sm mt-2">Únete al portal familiar.</p>
                   </div>
 
@@ -313,7 +307,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                               />
                           </div>
                           <button type="submit" className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-black transition-colors">
-                              Enviar Solicitud
+                              Registrarse
                           </button>
                       </form>
                   )}
@@ -341,7 +335,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                           )}
                       </div>
                   ) : (
-                      <form onSubmit={handleForgotPassword} className="space-y-4">
+                      <form className="space-y-4">
                           <div className="relative">
                               <Mail className="absolute left-4 top-3.5 w-5 h-5 text-stone-400"/>
                               <input 
@@ -353,7 +347,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                                   className="w-full pl-12 pr-4 py-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none"
                               />
                           </div>
-                          <button type="submit" className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-black transition-colors">
+                          <button type="button" onClick={() => setModalMessage({ type: 'success', text: 'Función en mantenimiento.' })} className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-black transition-colors">
                               Recordar Contraseña
                           </button>
                       </form>

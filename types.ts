@@ -18,6 +18,12 @@ export enum RoomType {
   CASTILLO = 'Castillo'
 }
 
+export interface RoomDetail {
+  id: RoomType;
+  description: string;
+  imageUrl?: string;
+}
+
 export enum BookingStatus {
   PENDING = 'Pendiente',
   CONFIRMED = 'Confirmada',
@@ -50,6 +56,7 @@ export interface Booking {
 export interface TreeMember {
   id: string;
   name: string;
+  gender?: 'MALE' | 'FEMALE'; // Added for parenting logic
   birthDate?: string;
   birthPlace?: string;
   deathDate?: string; 
@@ -207,4 +214,16 @@ export interface FundacionBlock {
   imageUrl?: string;
   files?: FundacionFile[];
   order: number;
+}
+
+// Admin / Contact
+export interface ContactMessage {
+  id: string;
+  fromUserId: string;
+  fromUserName: string; // Snapshotted name
+  fromUserEmail: string; // Snapshotted email
+  subject: string;
+  message: string;
+  date: string;
+  read: boolean;
 }

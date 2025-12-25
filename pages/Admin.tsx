@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { mockService } from '../services/mockService';
-import { UserRole, UserStatus, User } from '../types';
-import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye } from 'lucide-react';
+import { UserRole, UserStatus, User, ContactMessage } from '../types';
+import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye, MessageSquare } from 'lucide-react';
 
 export const Admin: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
-  const [activeTab, setActiveTab] = useState<'USERS' | 'PENDING' | 'NEWSLETTER'>('USERS');
+  const [messages, setMessages] = useState<ContactMessage[]>([]);
+  const [activeTab, setActiveTab] = useState<'USERS' | 'PENDING' | 'NEWSLETTER' | 'MESSAGES'>('USERS');
   const [isCreating, setIsCreating] = useState(false);
   const [newUser, setNewUser] = useState({
       name: '',
@@ -24,18 +25,20 @@ export const Admin: React.FC = () => {
   const [approveRole, setApproveRole] = useState<UserRole>(UserRole.FAMILIA);
 
   useEffect(() => {
-    refreshUsers();
+    refreshData();
   }, []);
 
-  const refreshUsers = async () => {
-    const data = await mockService.getUsers();
-    setUsers(data);
+  const refreshData = async () => {
+    const userData = await mockService.getUsers();
+    setUsers(userData);
+    const msgData = await mockService.getAdminMessages();
+    setMessages(msgData);
   };
 
   const handleDelete = async (id: string) => {
     if (window.confirm('¿Seguro que quieres eliminar este usuario?')) {
       await mockService.deleteUser(id);
-      refreshUsers();
+      refreshData();
     }
   };
 
@@ -45,14 +48,14 @@ export const Admin: React.FC = () => {
       
       if(window.confirm(`¿Estás seguro de que quieres ${action} el acceso a este usuario?`)) {
           await mockService.updateUserStatus(id, newStatus);
-          refreshUsers();
+          refreshData();
       }
   };
 
   const handleApprove = async (id: string) => {
       await mockService.updateUserStatus(id, UserStatus.ACTIVE);
       await mockService.updateUserRole(id, approveRole);
-      refreshUsers();
+      refreshData();
       setApprovingUser(null);
   };
 
@@ -71,7 +74,7 @@ export const Admin: React.FC = () => {
           password: 'password'
       });
 
-      refreshUsers();
+      refreshData();
       setIsCreating(false);
       setNewUser({ name: '', email: '', role: UserRole.FAMILIA });
   };
@@ -94,6 +97,13 @@ export const Admin: React.FC = () => {
       }
   };
 
+  const handleDeleteMessage = async (id: string) => {
+      if(window.confirm('¿Eliminar este mensaje?')) {
+          await mockService.deleteAdminMessage(id);
+          refreshData();
+      }
+  };
+
   const filteredUsers = users.filter(u => 
     (u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     u.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -110,9 +120,9 @@ export const Admin: React.FC = () => {
         </div>
         
         <div className="flex gap-4 w-full md:w-auto items-center flex-wrap">
-             <div className="flex bg-white rounded-full border border-stone-200 p-1 shadow-sm mr-2">
+             <div className="flex bg-white rounded-full border border-stone-200 p-1 shadow-sm mr-2 flex-wrap">
                  <button onClick={() => setActiveTab('USERS')} className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-colors ${activeTab === 'USERS' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
-                     <Users size={14}/> Usuarios Activos
+                     <Users size={14}/> Activos
                  </button>
                  <button onClick={() => setActiveTab('PENDING')} className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-colors ${activeTab === 'PENDING' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
                      <Clock size={14}/> Solicitudes
@@ -120,12 +130,18 @@ export const Admin: React.FC = () => {
                          <span className="bg-rose-500 text-white text-[10px] px-1.5 rounded-full">{users.filter(u => u.status === UserStatus.PENDING).length}</span>
                      )}
                  </button>
+                 <button onClick={() => setActiveTab('MESSAGES')} className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-colors ${activeTab === 'MESSAGES' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
+                     <Mail size={14}/> Mensajes
+                     {messages.length > 0 && (
+                         <span className="bg-rose-500 text-white text-[10px] px-1.5 rounded-full">{messages.length}</span>
+                     )}
+                 </button>
                  <button onClick={() => setActiveTab('NEWSLETTER')} className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-colors ${activeTab === 'NEWSLETTER' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
-                     <Mail size={14}/> Boletín
+                     <Send size={14}/> Boletín
                  </button>
              </div>
              
-             {activeTab !== 'NEWSLETTER' && (
+             {activeTab !== 'NEWSLETTER' && activeTab !== 'MESSAGES' && (
                 <div className="relative flex-1 md:max-w-xs">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
                     <input
@@ -149,7 +165,7 @@ export const Admin: React.FC = () => {
         </div>
       </div>
 
-      {activeTab === 'NEWSLETTER' ? (
+      {activeTab === 'NEWSLETTER' && (
           <div className="bg-white rounded-[2.5rem] shadow-xl border border-stone-100 overflow-hidden relative">
               <div className="absolute top-0 right-0 w-64 h-64 bg-rose-100/50 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
               
@@ -193,7 +209,48 @@ export const Admin: React.FC = () => {
                   </div>
               </div>
           </div>
-      ) : (
+      )}
+
+      {activeTab === 'MESSAGES' && (
+          <div className="bg-white rounded-[2.5rem] shadow-sm border border-stone-100 overflow-hidden">
+              <div className="p-8 border-b border-stone-50">
+                  <h3 className="font-serif font-bold text-xl text-zinc-800">Mensajes de la Comunidad</h3>
+              </div>
+              <div className="divide-y divide-stone-50">
+                  {messages.length === 0 ? (
+                      <div className="p-12 text-center text-stone-400 italic">No hay mensajes nuevos.</div>
+                  ) : (
+                      messages.map(msg => (
+                          <div key={msg.id} className="p-6 hover:bg-stone-50 transition-colors">
+                              <div className="flex justify-between items-start mb-3">
+                                  <div className="flex items-center space-x-3">
+                                      <div className="w-10 h-10 bg-rose-50 rounded-full flex items-center justify-center text-rose-500 font-bold">
+                                          {msg.fromUserName[0]}
+                                      </div>
+                                      <div>
+                                          <p className="font-bold text-stone-800 text-sm">{msg.fromUserName}</p>
+                                          <p className="text-xs text-stone-400">{msg.fromUserEmail}</p>
+                                      </div>
+                                  </div>
+                                  <div className="flex items-center gap-4">
+                                      <span className="text-xs text-stone-400 font-bold">{new Date(msg.date).toLocaleDateString()}</span>
+                                      <button onClick={() => handleDeleteMessage(msg.id)} className="text-stone-300 hover:text-red-500 transition-colors">
+                                          <Trash2 size={16}/>
+                                      </button>
+                                  </div>
+                              </div>
+                              <div className="ml-13 pl-13">
+                                  <p className="font-bold text-stone-700 text-sm mb-1">{msg.subject}</p>
+                                  <p className="text-stone-500 text-sm leading-relaxed">{msg.message}</p>
+                              </div>
+                          </div>
+                      ))
+                  )}
+              </div>
+          </div>
+      )}
+
+      {(activeTab === 'USERS' || activeTab === 'PENDING') && (
         <div className="bg-white rounded-[2.5rem] shadow-sm border border-stone-100 overflow-hidden">
             <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-stone-100">

@@ -1,4 +1,4 @@
-import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType, Comment } from '../types';
+import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail } from '../types';
 
 // --- INITIAL CONSTANTS (Fallback Data) ---
 const DEFAULT_LOGO = "https://img.freepik.com/premium-vector/pink-tower-building-watercolor-sketch_1165330-176.jpg?w=360";
@@ -22,6 +22,12 @@ const MOCK_BOOKINGS: Booking[] = [
     endDate: new Date(Date.now() + 86400000 * 5).toISOString(), 
     status: BookingStatus.CONFIRMED, createdAt: new Date().toISOString() 
   }
+];
+
+const MOCK_ROOM_DETAILS: RoomDetail[] = [
+    { id: RoomType.PLAZA, description: 'Habitación principal con vistas a la plaza del pueblo. Cama de matrimonio y baño privado.' },
+    { id: RoomType.IGLESIA, description: 'Habitación doble tranquila, orientada hacia la iglesia antigua. Ideal para niños.' },
+    { id: RoomType.CASTILLO, description: 'Suite superior en la torre, con vistas panorámicas al Castillo de los Fajardo.' }
 ];
 
 const MOCK_TREE_MEMBERS: TreeMember[] = [
@@ -114,10 +120,15 @@ const MOCK_FUNDACION_BLOCKS: FundacionBlock[] = [
   }
 ];
 
+const MOCK_MESSAGES: ContactMessage[] = [
+    { id: 'msg1', fromUserId: '2', fromUserName: 'Carlos Flores', fromUserEmail: 'carlos@flores.com', subject: 'Duda sobre llaves', message: 'Hola Admin, ¿dónde se recogen las llaves del Castillo este año?', date: new Date().toISOString(), read: false }
+];
+
 const STORAGE_KEYS = {
   LOGO: 'ff_logo',
   USERS: 'ff_users',
   BOOKINGS: 'ff_bookings',
+  ROOM_DETAILS: 'ff_room_details',
   TREE: 'ff_tree',
   ANNOUNCEMENTS: 'ff_announcements',
   FOLDERS: 'ff_folders',
@@ -126,7 +137,8 @@ const STORAGE_KEYS = {
   POSTS: 'ff_posts',
   SCORES: 'ff_scores',
   PODCASTS: 'ff_podcasts',
-  FUNDACION: 'ff_fundacion'
+  FUNDACION: 'ff_fundacion',
+  MESSAGES: 'ff_messages'
 };
 
 const load = <T>(key: string, defaultData: T): T => {
@@ -145,6 +157,7 @@ class MockService {
   private logoUrl: string;
   private users: User[];
   private bookings: Booking[];
+  private roomDetails: RoomDetail[];
   private treeMembers: TreeMember[];
   private announcements: Announcement[];
   private folders: MediaFolder[];
@@ -155,11 +168,13 @@ class MockService {
   private podcasts: Podcast[];
   private fundacionBlocks: FundacionBlock[];
   private historicalEvents: HistoricalEvent[];
+  private messages: ContactMessage[];
 
   constructor() {
     this.logoUrl = load(STORAGE_KEYS.LOGO, DEFAULT_LOGO);
     this.users = load(STORAGE_KEYS.USERS, MOCK_USERS);
     this.bookings = load(STORAGE_KEYS.BOOKINGS, MOCK_BOOKINGS);
+    this.roomDetails = load(STORAGE_KEYS.ROOM_DETAILS, MOCK_ROOM_DETAILS);
     this.treeMembers = load(STORAGE_KEYS.TREE, MOCK_TREE_MEMBERS);
     this.announcements = load(STORAGE_KEYS.ANNOUNCEMENTS, MOCK_ANNOUNCEMENTS);
     this.folders = load(STORAGE_KEYS.FOLDERS, MOCK_FOLDERS);
@@ -170,6 +185,7 @@ class MockService {
     this.podcasts = load(STORAGE_KEYS.PODCASTS, []);
     this.fundacionBlocks = load(STORAGE_KEYS.FUNDACION, MOCK_FUNDACION_BLOCKS);
     this.historicalEvents = MOCK_HISTORY;
+    this.messages = load(STORAGE_KEYS.MESSAGES, MOCK_MESSAGES);
 
     // --- ENFORCE ADMIN EXISTENCE & CREDENTIALS (SELF-HEALING) ---
     const adminEmail = 'admin@flores.com';
@@ -267,8 +283,33 @@ class MockService {
 
   async sendContactEmail(fromUserId: string, subject: string, message: string): Promise<boolean> {
       await delay(800);
-      console.log(`[EMAIL] To: Admin | From: ${fromUserId} | Subject: ${subject} | Body: ${message}`);
+      const user = this.users.find(u => u.id === fromUserId);
+      if (user) {
+          const newMsg: ContactMessage = {
+              id: this.generateId(),
+              fromUserId: user.id,
+              fromUserName: user.name,
+              fromUserEmail: user.email,
+              subject: subject,
+              message: message,
+              date: new Date().toISOString(),
+              read: false
+          };
+          this.messages.unshift(newMsg);
+          save(STORAGE_KEYS.MESSAGES, this.messages);
+      }
       return true;
+  }
+
+  async getAdminMessages(): Promise<ContactMessage[]> {
+      await delay();
+      return [...this.messages];
+  }
+
+  async deleteAdminMessage(id: string): Promise<void> {
+      await delay();
+      this.messages = this.messages.filter(m => m.id !== id);
+      save(STORAGE_KEYS.MESSAGES, this.messages);
   }
 
   async sendAdminNotification(subject: string, message: string): Promise<void> {
@@ -356,6 +397,19 @@ class MockService {
       await delay();
       this.bookings = this.bookings.filter(b => b.id !== id);
       save(STORAGE_KEYS.BOOKINGS, this.bookings);
+  }
+
+  // --- ROOM DETAILS ---
+  async getRoomDetails(): Promise<RoomDetail[]> { await delay(); return [...this.roomDetails]; }
+  async updateRoomDetails(details: RoomDetail): Promise<void> {
+      await delay();
+      const idx = this.roomDetails.findIndex(r => r.id === details.id);
+      if (idx !== -1) {
+          this.roomDetails[idx] = details;
+      } else {
+          this.roomDetails.push(details);
+      }
+      save(STORAGE_KEYS.ROOM_DETAILS, this.roomDetails);
   }
   
   // --- GENEALOGY ---

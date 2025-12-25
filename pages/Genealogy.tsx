@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import * as d3 from 'd3';
 import { mockService } from '../services/mockService';
-import { TreeMember, MediaItem, MediaType, HistoricalEvent, EventType, Post, UserRole } from '../types';
+import { TreeMember, MediaItem, MediaType, HistoricalEvent, EventType, Post, MediaFolder, FolderCategory } from '../types';
 import { GoogleGenAI } from '@google/genai';
-import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon, Calendar, MapPin, Users, ZoomIn, ZoomOut, ChevronRight, Clock, GitBranch, Search, MessageSquare, Sparkles, Send, Video, FileText, Camera, Trash2 } from 'lucide-react';
+import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon, Calendar, MapPin, Users, ZoomIn, ZoomOut, ChevronRight, Clock, GitBranch, Search, MessageSquare, Sparkles, Send, Video, FileText, Camera, Trash2, Link as LinkIcon, Upload, Loader2, Baby, Paperclip } from 'lucide-react';
 
 export const Genealogy: React.FC = () => {
   const [viewMode, setViewMode] = useState<'TREE' | 'TIMELINE'>('TREE');
@@ -15,12 +15,18 @@ export const Genealogy: React.FC = () => {
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<Partial<TreeMember>>({});
-  const [previewMedia, setPreviewMedia] = useState<MediaItem | null>(null);
   const [zoomTransform, setZoomTransform] = useState<d3.ZoomTransform>(d3.zoomIdentity.translate(60, 40).scale(1));
+  
+  // -- Linking & Editing State --
+  const [connectionMode, setConnectionMode] = useState<{ type: 'SPOUSE' | 'CHILD' | 'FATHER' | 'MOTHER', sourceId: string } | null>(null);
+  const [linkSearchTerm, setLinkSearchTerm] = useState('');
+  const [selectedChildrenForLink, setSelectedChildrenForLink] = useState<string[]>([]);
   
   // Data State for details
   const [allMedia, setAllMedia] = useState<MediaItem[]>([]);
   const [allPosts, setAllPosts] = useState<Post[]>([]);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [editorMedia, setEditorMedia] = useState<MediaItem[]>([]); // Media shown in edit modal
 
   // -- Member Detail View State --
   const [activeTab, setActiveTab] = useState<'PROFILE' | 'GALLERY'>('PROFILE');
@@ -39,6 +45,22 @@ export const Genealogy: React.FC = () => {
   useEffect(() => {
     refreshData();
   }, []);
+
+  // Update editor media when editing starts or allMedia changes
+  useEffect(() => {
+      if (isEditing && editForm.id) {
+          const memberMedia = allMedia.filter(m => m.taggedMemberIds?.includes(editForm.id!));
+          setEditorMedia(memberMedia);
+          
+          // Pre-populate children if not already set (only on first open of edit)
+          if (selectedChildrenForLink.length === 0) {
+             const children = members.filter(m => m.fatherId === editForm.id || m.motherId === editForm.id);
+             if (children.length > 0) {
+                 setSelectedChildrenForLink(children.map(c => c.id));
+             }
+          }
+      }
+  }, [isEditing, allMedia, members]);
 
   const refreshData = async () => {
     const mems = await mockService.getTreeMembers();
@@ -66,6 +88,23 @@ export const Genealogy: React.FC = () => {
   const selectedMember = useMemo(() => 
     members.find(m => m.id === selectedMemberId), 
   [selectedMemberId, members]);
+
+  // Helper to format date nicely
+  const formatDate = (dateStr?: string) => {
+      if (!dateStr) return '';
+      try {
+          // If just a year
+          if (dateStr.length === 4) return dateStr;
+
+          const date = new Date(dateStr);
+          // Check if valid date
+          if (isNaN(date.getTime())) return dateStr;
+          
+          return date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+      } catch {
+          return dateStr;
+      }
+  };
 
   // --- D3 DRAWING LOGIC (Tree View) ---
   const drawTree = async () => {
@@ -104,7 +143,7 @@ export const Genealogy: React.FC = () => {
     let maxTreeY = 0;
 
     if(rootData) {
-        const treeLayout = d3.tree<any>().nodeSize([120, 350]); 
+        const treeLayout = d3.tree<any>().nodeSize([120, 380]); // Increased width for longer dates
         const root = d3.hierarchy(rootData);
         treeLayout(root);
 
@@ -126,7 +165,7 @@ export const Genealogy: React.FC = () => {
         .attr("stroke-width", 2)
         .attr("d", (d: any) => {
             const hasSpouse = !!d.source.data.spouseId;
-            const sX = d.source.y + 190; 
+            const sX = d.source.y + 220; // Adjusted for wider nodes
             const sY = hasSpouse ? d.source.x + 35 : d.source.x; 
             const tX = d.target.y - 30; 
             const tY = d.target.x;
@@ -147,24 +186,23 @@ export const Genealogy: React.FC = () => {
     }
 
     // --- RENDER UNAFFILIATED MEMBERS ---
+    // If a member is not in the renderedIds set (meaning they are not linked to the root or spouses), show them here.
     const unaffiliated = members.filter(m => !renderedIds.has(m.id));
     if (unaffiliated.length > 0) {
         const startY = maxTreeY + 200; // Position below the main tree
         const nodesPerRow = 3;
         const rowHeight = 120;
-        const colWidth = 350;
+        const colWidth = 380;
 
         // Group label
-        if (rootData) {
-            g.append("text")
-                .attr("x", 0)
-                .attr("y", startY - 60)
-                .text("Miembros Sin Conexión")
-                .style("font-family", "serif")
-                .style("font-size", "18px")
-                .style("font-weight", "bold")
-                .style("fill", "#a1a1aa");
-        }
+        g.append("text")
+            .attr("x", 0)
+            .attr("y", startY - 60)
+            .text("Otros") 
+            .style("font-family", "serif")
+            .style("font-size", "18px")
+            .style("font-weight", "bold")
+            .style("fill", "#a1a1aa");
 
         const orphanNodes = g.selectAll(".node-orphan")
             .data(unaffiliated)
@@ -179,13 +217,12 @@ export const Genealogy: React.FC = () => {
             .style("cursor", "pointer")
             .on("click", (event, d: any) => handleSelectMember(d.id));
 
-        // Create a wrapper object structure compatible with renderNode
+        // Manually render orphan nodes to ensure identical styling
         orphanNodes.each(function(d: any) {
              const selection = d3.select(this);
              
-             // Reuse the pill style logic but apply directly
               selection.append("rect")
-              .attr("x", -30).attr("y", -30).attr("width", 220).attr("height", 60).attr("rx", 30)
+              .attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
               .attr("fill", "white")
               .attr("stroke", d.id === selectedMemberId ? "#f43f5e" : "#e4e4e7")
               .attr("stroke-width", d.id === selectedMemberId ? 3 : 1)
@@ -212,16 +249,15 @@ export const Genealogy: React.FC = () => {
             selection.append("text")
               .attr("dx", 40).attr("dy", 20)
               .text(() => {
-                 const b = d.birthDate ? d.birthDate.split('-')[0] : '';
-                 const dd = d.deathDate ? d.deathDate.split('-')[0] : '';
+                 const b = formatDate(d.birthDate);
+                 const dd = formatDate(d.deathDate);
                  return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
               })
-              .style("font-family", "'Lato', sans-serif").style("font-size", "11px").style("fill", "#71717a");
+              .style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#71717a");
         });
     }
 
     // --- CENTER THE GRAPH ---
-    // Wait for DOM update
     setTimeout(() => {
         if (!wrapperRef.current || !svgRef.current) return;
         
@@ -234,11 +270,7 @@ export const Genealogy: React.FC = () => {
             const fullWidth = parent.width;
             const fullHeight = parent.height;
             
-            // Calculate scale to fit
             const scale = Math.min(1, 0.9 / Math.max(bounds.width / fullWidth, bounds.height / fullHeight));
-            
-            // Calculate center translation
-            // We shift y down slightly (e.g. + 50px) to ensure title isn't covered if the tree is at the very top
             const x = (fullWidth - scale * bounds.width) / 2 - scale * bounds.x;
             const y = (fullHeight - scale * bounds.height) / 2 - scale * bounds.y + 80; 
 
@@ -258,7 +290,7 @@ export const Genealogy: React.FC = () => {
   const renderNode = (selection: d3.Selection<any, any, any, any>) => {
       // Background Pill
       selection.append("rect")
-      .attr("x", -30).attr("y", -30).attr("width", 220).attr("height", 60).attr("rx", 30)
+      .attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
       .attr("fill", "white")
       .attr("stroke", (d: any) => d.data.id === selectedMemberId ? "#f43f5e" : "#e4e4e7")
       .attr("stroke-width", (d: any) => d.data.id === selectedMemberId ? 3 : 1)
@@ -291,11 +323,11 @@ export const Genealogy: React.FC = () => {
     selection.append("text")
       .attr("dx", 40).attr("dy", 20)
       .text((d: any) => {
-         const b = d.data.birthDate ? d.data.birthDate.split('-')[0] : '';
-         const dd = d.data.deathDate ? d.data.deathDate.split('-')[0] : '';
+         const b = formatDate(d.data.birthDate);
+         const dd = formatDate(d.data.deathDate);
          return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
       })
-      .style("font-family", "'Lato', sans-serif").style("font-size", "11px").style("fill", "#71717a");
+      .style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#71717a");
 
     // Spouse
     const nodesWithSpouse = selection.filter((d: any) => !!d.data.spouseId && d.data.spouseId !== d.parent?.data?.id);
@@ -309,7 +341,7 @@ export const Genealogy: React.FC = () => {
         const spouse = members.find(m => m.id === d.data.spouseId);
         const gSpouse = d3.select(this); 
         if (spouse) {
-            gSpouse.append("rect").attr("x", -30).attr("y", -30).attr("width", 220).attr("height", 60).attr("rx", 30)
+            gSpouse.append("rect").attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
             .attr("fill", "#fff1f2").attr("stroke", "#fb7185").attr("stroke-width", 1)
             .style("cursor", "pointer")
             .on("click", (e) => { e.stopPropagation(); handleSelectMember(spouse.id); });
@@ -322,7 +354,15 @@ export const Genealogy: React.FC = () => {
                 .style("fill", "#be123c").style("font-size", "14px").style("font-weight", "bold").style("pointer-events", "none");
             }
             gSpouse.append("text").attr("dx", 40).attr("dy", 5).text(spouse.name).style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("fill", "#881337").style("font-weight", "bold").style("pointer-events", "none");
-            gSpouse.append("text").attr("dx", 40).attr("dy", 20).text("Cónyuge").style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#fb7185").style("pointer-events", "none");
+            
+            // Display spouse details (dates) instead of static "Cónyuge" label
+            gSpouse.append("text").attr("dx", 40).attr("dy", 20)
+                .text(() => {
+                    const b = formatDate(spouse.birthDate);
+                    const dd = formatDate(spouse.deathDate);
+                    return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
+                })
+                .style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#fb7185").style("pointer-events", "none");
         }
     });
   }
@@ -333,42 +373,136 @@ export const Genealogy: React.FC = () => {
     setIsEditing(false);
   };
 
+  // Called when "Crear Nuevo" is selected
   const handleAddNew = (initialData: Partial<TreeMember> = {}) => {
-    const newId = Date.now().toString(); // Temporary ID until saved
+    const newId = Date.now().toString(); 
     setEditForm({ id: newId, ...initialData });
+    setSelectedChildrenForLink([]);
+    setEditorMedia([]);
     setSelectedMemberId(null); 
     setIsEditing(true); 
+    setConnectionMode(null); // Close modal
   };
   
   const handleEditCurrent = () => {
     if (selectedMember) {
         setEditForm({ ...selectedMember });
+        
+        // Find existing children to populate the multiselect
+        const children = members.filter(m => m.fatherId === selectedMember.id || m.motherId === selectedMember.id);
+        setSelectedChildrenForLink(children.map(c => c.id));
+        
         setIsEditing(true);
     }
   };
 
   const handleSave = async () => {
-    if (!editForm.name) return; // Allow save without ID initially, service handles it if new
+    if (!editForm.name) return;
     
-    // Check if we need to update related members (bi-directional linking)
     const newMember = editForm as TreeMember;
     const exists = members.find(m => m.id === editForm.id);
 
+    // -- NAME CHANGE PROPAGATION --
+    // If the name has changed, update any Album folders or Tags that exactly match the old name.
+    if (exists && exists.name !== newMember.name) {
+        // We prompt loosely or just do it? The requirement implies "please reflect", so we do it.
+        // We'll update the folders silently or with a quick logic check.
+        const folders = await mockService.getFolders();
+        for (const folder of folders) {
+            let changed = false;
+            // 1. Update Folder Name if it matches exactly
+            if (folder.name === exists.name) {
+                folder.name = newMember.name;
+                changed = true;
+            }
+            // 2. Update Folder Tags (String based)
+            if (folder.tags && folder.tags.includes(exists.name)) {
+                folder.tags = folder.tags.map(t => t === exists.name ? newMember.name : t);
+                changed = true;
+            }
+            
+            if (changed) {
+                await mockService.updateFolder(folder);
+            }
+        }
+    }
+
+    // 1. Save Member Data
     if (exists) {
         await mockService.updateTreeMember(newMember);
+        // Handle Spouse reverse link
+        if (newMember.spouseId) {
+            const spouse = members.find(m => m.id === newMember.spouseId);
+            if(spouse && spouse.spouseId !== newMember.id) await mockService.updateTreeMember({...spouse, spouseId: newMember.id});
+        }
     } else {
         await mockService.addTreeMember(newMember);
-        // Bi-directional link handling for new members created via context
+        // Handle Spouse reverse link
         if (newMember.spouseId) {
             const spouse = members.find(m => m.id === newMember.spouseId);
             if(spouse) await mockService.updateTreeMember({...spouse, spouseId: newMember.id});
         }
     }
+
+    // 2. Handle Children Linking (Update children to point to this parent)
+    if (newMember.gender) {
+        // Clear previous children relationships for this parent ID first
+        const currentChildren = members.filter(m => (newMember.gender === 'MALE' ? m.fatherId === newMember.id : m.motherId === newMember.id));
+        
+        for (const child of currentChildren) {
+             if (!selectedChildrenForLink.includes(child.id)) {
+                 // Remove relationship
+                 const update = { ...child };
+                 if (newMember.gender === 'MALE') update.fatherId = undefined;
+                 else update.motherId = undefined;
+                 await mockService.updateTreeMember(update);
+             }
+        }
+
+        // Add relationship for selected
+        for (const childId of selectedChildrenForLink) {
+             const child = members.find(m => m.id === childId);
+             if (child) {
+                 const update = { ...child };
+                 if (newMember.gender === 'MALE') update.fatherId = newMember.id;
+                 else update.motherId = newMember.id;
+                 await mockService.updateTreeMember(update);
+             }
+        }
+    }
     
     await refreshData();
-    // After save, the member should be in the list. Select it.
     setSelectedMemberId(newMember.id);
     setIsEditing(false);
+  };
+
+  // Called when "Vincular Existente" is confirmed
+  const handleLinkExisting = async (targetId: string) => {
+      if (!connectionMode) return;
+
+      const sourceMember = members.find(m => m.id === connectionMode.sourceId);
+      const targetMember = members.find(m => m.id === targetId);
+
+      if (!sourceMember || !targetMember) return;
+
+      if (connectionMode.type === 'SPOUSE') {
+          await mockService.updateTreeMember({ ...sourceMember, spouseId: targetId });
+          await mockService.updateTreeMember({ ...targetMember, spouseId: sourceMember.id });
+      } else if (connectionMode.type === 'CHILD') {
+          // Linking target as child of source
+          if (sourceMember.gender === 'MALE') {
+             await mockService.updateTreeMember({ ...targetMember, fatherId: sourceMember.id });
+          } else {
+             await mockService.updateTreeMember({ ...targetMember, motherId: sourceMember.id }); // Default to mother if female or undefined (assumption)
+          }
+      } else if (connectionMode.type === 'FATHER') {
+          await mockService.updateTreeMember({ ...sourceMember, fatherId: targetId });
+      } else if (connectionMode.type === 'MOTHER') {
+          await mockService.updateTreeMember({ ...sourceMember, motherId: targetId });
+      }
+
+      await refreshData();
+      setConnectionMode(null);
   };
 
   const handleDelete = async () => {
@@ -386,6 +520,95 @@ export const Genealogy: React.FC = () => {
       const url = await mockService.uploadFile(e.target.files[0]);
       setEditForm({...editForm, photoUrl: url});
     }
+  };
+
+  // --- MEDIA UPLOAD ---
+  // Helper to process upload for a specific member ID
+  const processMediaUpload = async (file: File, memberId: string) => {
+     const url = await mockService.uploadFile(file);
+             
+     // 1. Ensure Folder Exists
+     const folders = await mockService.getFolders();
+     let targetFolder = folders.find(f => f.name === "Miembros de la familia");
+     
+     if (!targetFolder) {
+         const newFolder: MediaFolder = {
+             id: Date.now().toString(),
+             name: "Miembros de la familia",
+             category: FolderCategory.GENERAL,
+             description: "Carpeta automática para fotos de perfil y documentos personales.",
+             createdAt: new Date().toISOString(),
+             uploaderId: "SYSTEM"
+         };
+         await mockService.addFolder(newFolder);
+         targetFolder = newFolder;
+     }
+
+     // 2. Determine Type
+     let type = MediaType.PHOTO;
+     if (file.type.startsWith('video')) type = MediaType.VIDEO;
+     if (file.type.includes('pdf')) type = MediaType.DOCUMENT;
+
+     // 3. Create Media Item
+     const newItem: MediaItem = {
+         id: Date.now().toString() + Math.random().toString(),
+         type: type,
+         url: url,
+         title: file.name,
+         description: `Documento de ${members.find(m=>m.id === memberId)?.name || 'Miembro'}`,
+         folderId: targetFolder.id,
+         uploaderId: "SYSTEM",
+         taggedMemberIds: [memberId],
+         createdAt: new Date().toISOString()
+     };
+     
+     await mockService.addMedia(newItem);
+     return newItem;
+  };
+
+  // From Profile View
+  const handlePersonalMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+     if (e.target.files && e.target.files[0] && selectedMemberId) {
+         setIsUploadingMedia(true);
+         try {
+             await processMediaUpload(e.target.files[0], selectedMemberId);
+             await refreshData();
+         } catch (err) {
+             console.error("Upload failed", err);
+         } finally {
+             setIsUploadingMedia(false);
+         }
+     }
+  };
+
+  // From Edit Modal
+  const handleEditorMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files && editForm.id) {
+          setIsUploadingMedia(true);
+          try {
+              const newItems = [];
+              for (let i = 0; i < e.target.files.length; i++) {
+                  const item = await processMediaUpload(e.target.files[i], editForm.id);
+                  newItems.push(item);
+              }
+              await refreshData();
+              setEditorMedia(prev => [...prev, ...newItems]);
+          } catch(err) {
+              console.error("Editor upload failed", err);
+          } finally {
+              setIsUploadingMedia(false);
+          }
+      }
+  };
+
+  const handleAddChildLink = (childId: string) => {
+      if (childId && !selectedChildrenForLink.includes(childId)) {
+          setSelectedChildrenForLink([...selectedChildrenForLink, childId]);
+      }
+  };
+
+  const handleRemoveChildLink = (childId: string) => {
+      setSelectedChildrenForLink(selectedChildrenForLink.filter(id => id !== childId));
   };
 
   // --- DATA HELPERS ---
@@ -580,6 +803,81 @@ export const Genealogy: React.FC = () => {
            </div>
        )}
 
+       {/* CONNECTION MODAL (Link vs Create) */}
+       {connectionMode && (
+           <div className="fixed inset-0 z-50 bg-zinc-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+               <div className="bg-white rounded-[2rem] p-8 max-w-md w-full shadow-2xl animate-[fadeIn_0.2s_ease-out]">
+                   <div className="flex justify-between items-center mb-6">
+                       <h3 className="text-xl font-serif font-bold text-zinc-800">
+                           Añadir {connectionMode.type === 'SPOUSE' ? 'Cónyuge' : connectionMode.type === 'CHILD' ? 'Hijo/a' : connectionMode.type === 'FATHER' ? 'Padre' : 'Madre'}
+                       </h3>
+                       <button onClick={() => setConnectionMode(null)} className="p-2 hover:bg-zinc-100 rounded-full text-zinc-500"><X size={20}/></button>
+                   </div>
+                   
+                   <p className="text-sm text-zinc-500 mb-6">¿Quieres crear un nuevo perfil desde cero o vincular a alguien que ya existe en "Otros" o en el árbol?</p>
+
+                   <div className="space-y-4">
+                       <button 
+                           onClick={() => {
+                               const initData: Partial<TreeMember> = {};
+                               if (connectionMode.type === 'SPOUSE') initData.spouseId = connectionMode.sourceId;
+                               else if (connectionMode.type === 'CHILD') {
+                                    // Try to determine parent gender
+                                    const parent = members.find(m => m.id === connectionMode.sourceId);
+                                    if(parent?.gender === 'MALE') initData.fatherId = connectionMode.sourceId;
+                                    else if (parent?.gender === 'FEMALE') initData.motherId = connectionMode.sourceId;
+                                    else initData.fatherId = connectionMode.sourceId; // Fallback
+                               }
+                               else if (connectionMode.type === 'FATHER') { /* Handled in save logic via source update, but here we create new */ }
+                               
+                               handleAddNew(initData);
+                           }}
+                           className="w-full py-4 bg-zinc-900 text-white rounded-xl font-bold hover:bg-black flex items-center justify-center"
+                       >
+                           <Plus className="w-4 h-4 mr-2"/> Crear Nuevo Perfil
+                       </button>
+
+                       <div className="relative">
+                           <div className="absolute inset-0 flex items-center" aria-hidden="true">
+                               <div className="w-full border-t border-zinc-200"></div>
+                           </div>
+                           <div className="relative flex justify-center">
+                               <span className="px-2 bg-white text-xs text-zinc-400 font-bold uppercase">O vincular existente</span>
+                           </div>
+                       </div>
+                       
+                       <div className="bg-zinc-50 p-4 rounded-xl">
+                            <div className="relative mb-3">
+                                <Search className="absolute left-3 top-3 w-4 h-4 text-zinc-400"/>
+                                <input 
+                                    className="w-full pl-10 p-2.5 rounded-lg border border-zinc-200 text-sm focus:outline-none focus:border-rose-400"
+                                    placeholder="Buscar por nombre..."
+                                    value={linkSearchTerm}
+                                    onChange={e => setLinkSearchTerm(e.target.value)}
+                                />
+                            </div>
+                            <div className="max-h-48 overflow-y-auto space-y-2">
+                                {members
+                                    .filter(m => m.id !== connectionMode.sourceId && m.name.toLowerCase().includes(linkSearchTerm.toLowerCase()))
+                                    .map(m => (
+                                        <button 
+                                            key={m.id}
+                                            onClick={() => handleLinkExisting(m.id)}
+                                            className="w-full text-left p-2 hover:bg-white hover:shadow-sm rounded-lg text-sm font-medium text-zinc-700 flex justify-between items-center transition-all"
+                                        >
+                                            <span>{m.name}</span>
+                                            <LinkIcon className="w-3 h-3 text-zinc-400"/>
+                                        </button>
+                                    ))
+                                }
+                                {members.length === 0 && <p className="text-xs text-zinc-400 text-center py-2">No hay miembros disponibles.</p>}
+                            </div>
+                       </div>
+                   </div>
+               </div>
+           </div>
+       )}
+
        {/* PROFILE MODAL (View & Edit) */}
        {(selectedMemberId || isEditing) && (
            <div className="fixed inset-0 z-40 bg-zinc-900/30 backdrop-blur-sm flex justify-end">
@@ -632,49 +930,73 @@ export const Genealogy: React.FC = () => {
                             <div className="space-y-4">
                                 <div>
                                     <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Nombre Completo</label>
-                                    <input className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 font-serif font-bold" value={editForm.name || ''} onChange={e => setEditForm({...editForm, name: e.target.value})}/>
+                                    <input className="w-full p-4 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 font-serif font-bold" value={editForm.name || ''} onChange={e => setEditForm({...editForm, name: e.target.value})}/>
                                 </div>
+                                
+                                <div>
+                                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Género</label>
+                                    <div className="flex gap-2">
+                                        <button 
+                                            type="button" 
+                                            onClick={() => setEditForm({...editForm, gender: 'MALE'})}
+                                            className={`flex-1 py-3 rounded-xl text-sm font-bold border ${editForm.gender === 'MALE' ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-zinc-100 text-zinc-500'}`}
+                                        >
+                                            Hombre
+                                        </button>
+                                        <button 
+                                            type="button" 
+                                            onClick={() => setEditForm({...editForm, gender: 'FEMALE'})}
+                                            className={`flex-1 py-3 rounded-xl text-sm font-bold border ${editForm.gender === 'FEMALE' ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-white border-zinc-100 text-zinc-500'}`}
+                                        >
+                                            Mujer
+                                        </button>
+                                    </div>
+                                </div>
+
                                 <div className="grid grid-cols-2 gap-4">
                                     <div>
                                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Fecha Nacimiento</label>
-                                        <input type="date" className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.birthDate || ''} onChange={e => setEditForm({...editForm, birthDate: e.target.value})}/>
+                                        <input type="date" className="w-full p-4 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm font-bold text-zinc-700" value={editForm.birthDate || ''} onChange={e => setEditForm({...editForm, birthDate: e.target.value})}/>
                                     </div>
                                     <div>
                                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Lugar</label>
-                                        <input className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.birthPlace || ''} onChange={e => setEditForm({...editForm, birthPlace: e.target.value})}/>
+                                        <input className="w-full p-4 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.birthPlace || ''} onChange={e => setEditForm({...editForm, birthPlace: e.target.value})}/>
                                     </div>
                                 </div>
                                 <div className="grid grid-cols-2 gap-4">
                                     <div>
                                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Fecha Fallecimiento</label>
-                                        <input type="date" className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.deathDate || ''} onChange={e => setEditForm({...editForm, deathDate: e.target.value})}/>
+                                        <input type="date" className="w-full p-4 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm font-bold text-zinc-700" value={editForm.deathDate || ''} onChange={e => setEditForm({...editForm, deathDate: e.target.value})}/>
                                     </div>
                                     <div>
                                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Lugar</label>
-                                        <input className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.deathPlace || ''} onChange={e => setEditForm({...editForm, deathPlace: e.target.value})}/>
+                                        <input className="w-full p-4 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.deathPlace || ''} onChange={e => setEditForm({...editForm, deathPlace: e.target.value})}/>
                                     </div>
                                 </div>
                                 <div>
                                     <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Biografía</label>
-                                    <textarea className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm h-32" value={editForm.description || ''} onChange={e => setEditForm({...editForm, description: e.target.value})}/>
+                                    <textarea className="w-full p-4 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm h-32" value={editForm.description || ''} onChange={e => setEditForm({...editForm, description: e.target.value})}/>
                                 </div>
 
                                 <div className="pt-4 border-t border-zinc-100">
                                     <h4 className="font-serif font-bold text-zinc-800 mb-4">Relaciones</h4>
-                                    <div className="grid grid-cols-2 gap-4 mb-4">
-                                        <div>
-                                            <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Padre</label>
-                                            <select className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.fatherId || ''} onChange={e => setEditForm({...editForm, fatherId: e.target.value})}>
-                                                <option value="">-- Seleccionar --</option>
-                                                {members.filter(m => m.id !== editForm.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Madre</label>
-                                            <select className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.motherId || ''} onChange={e => setEditForm({...editForm, motherId: e.target.value})}>
-                                                <option value="">-- Seleccionar --</option>
-                                                {members.filter(m => m.id !== editForm.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                                            </select>
+                                    <p className="text-xs text-zinc-500 mb-4">Vincula a este miembro con otros existentes.</p>
+                                    <div className="grid grid-cols-1 gap-4 mb-4">
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Padre</label>
+                                                <select className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.fatherId || ''} onChange={e => setEditForm({...editForm, fatherId: e.target.value})}>
+                                                    <option value="">-- Seleccionar --</option>
+                                                    {members.filter(m => m.id !== editForm.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Madre</label>
+                                                <select className="w-full p-3 bg-zinc-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 text-sm" value={editForm.motherId || ''} onChange={e => setEditForm({...editForm, motherId: e.target.value})}>
+                                                    <option value="">-- Seleccionar --</option>
+                                                    {members.filter(m => m.id !== editForm.id).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                                                </select>
+                                            </div>
                                         </div>
                                         <div>
                                             <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">Cónyuge</label>
@@ -684,6 +1006,80 @@ export const Genealogy: React.FC = () => {
                                             </select>
                                         </div>
                                     </div>
+                                    
+                                    {/* Children Selection */}
+                                    <div className="mt-6">
+                                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-2">Hijos</label>
+                                        {!editForm.gender ? (
+                                            <p className="text-xs text-orange-500 bg-orange-50 p-2 rounded-lg">Selecciona un género arriba para habilitar la vinculación de hijos.</p>
+                                        ) : (
+                                            <div className="bg-zinc-50 p-4 rounded-xl border border-zinc-100">
+                                                {/* Selected Children List */}
+                                                <div className="flex flex-wrap gap-2 mb-3">
+                                                    {selectedChildrenForLink.length > 0 ? (
+                                                        selectedChildrenForLink.map(childId => {
+                                                            const child = members.find(m => m.id === childId);
+                                                            return child ? (
+                                                                <span key={child.id} className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-white border border-zinc-200 text-zinc-700 shadow-sm">
+                                                                    {child.name}
+                                                                    <button type="button" onClick={() => handleRemoveChildLink(child.id)} className="ml-2 text-zinc-400 hover:text-red-500"><X size={12}/></button>
+                                                                </span>
+                                                            ) : null;
+                                                        })
+                                                    ) : (
+                                                        <span className="text-xs text-zinc-400 italic">No hay hijos vinculados.</span>
+                                                    )}
+                                                </div>
+                                                
+                                                {/* Add Child Dropdown */}
+                                                <select 
+                                                    className="w-full p-3 bg-white rounded-xl border border-zinc-200 focus:ring-2 focus:ring-rose-200 text-sm"
+                                                    onChange={(e) => {
+                                                        handleAddChildLink(e.target.value);
+                                                        e.target.value = ""; // Reset select
+                                                    }}
+                                                >
+                                                    <option value="">-- Añadir Hijo/a --</option>
+                                                    {members
+                                                        .filter(m => m.id !== editForm.id && !selectedChildrenForLink.includes(m.id) && m.fatherId !== editForm.id && m.motherId !== editForm.id)
+                                                        .sort((a,b) => a.name.localeCompare(b.name))
+                                                        .map(m => (
+                                                            <option key={m.id} value={m.id}>{m.name}</option>
+                                                        ))
+                                                    }
+                                                </select>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* Media Upload Section */}
+                                <div className="pt-4 border-t border-zinc-100">
+                                    <h4 className="font-serif font-bold text-zinc-800 mb-4">Galería Personal</h4>
+                                    <label className="w-full flex flex-col items-center justify-center p-6 border-2 border-dashed border-zinc-200 rounded-2xl cursor-pointer hover:bg-zinc-50 hover:border-rose-300 transition-all">
+                                        <Upload className="w-6 h-6 text-zinc-400 mb-2"/>
+                                        <span className="text-sm font-bold text-zinc-600">Añadir fotos, videos o documentos</span>
+                                        <span className="text-xs text-zinc-400 mt-1">Se guardarán en "Miembros de la familia"</span>
+                                        <input type="file" multiple className="hidden" onChange={handleEditorMediaUpload} />
+                                    </label>
+                                    
+                                    {isUploadingMedia && <p className="text-xs text-center text-rose-500 font-bold mt-2 animate-pulse">Subiendo archivos...</p>}
+
+                                    {editorMedia.length > 0 && (
+                                        <div className="mt-4 grid grid-cols-4 gap-2">
+                                            {editorMedia.map(m => (
+                                                <div key={m.id} className="aspect-square bg-zinc-100 rounded-lg overflow-hidden border border-zinc-200 relative group">
+                                                    {m.type === MediaType.PHOTO ? (
+                                                        <img src={m.url} className="w-full h-full object-cover" />
+                                                    ) : (
+                                                        <div className="w-full h-full flex items-center justify-center text-zinc-400">
+                                                            {m.type === MediaType.VIDEO ? <Video size={16}/> : <FileText size={16}/>}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                        </div>
@@ -712,7 +1108,7 @@ export const Genealogy: React.FC = () => {
                                <div className="px-8 pb-8 -mt-10 relative">
                                    <h2 className="text-3xl font-serif font-bold text-zinc-900 text-center mb-2">{selectedMember.name}</h2>
                                    <div className="flex justify-center gap-4 text-sm font-bold text-zinc-500 mb-6">
-                                       <span className="flex items-center"><Calendar className="w-4 h-4 mr-1 text-rose-400"/> {selectedMember.birthDate?.split('-')[0] || '?'} - {selectedMember.deathDate?.split('-')[0] || 'Presente'}</span>
+                                       <span className="flex items-center"><Calendar className="w-4 h-4 mr-1 text-rose-400"/> {formatDate(selectedMember.birthDate) || '?'} - {formatDate(selectedMember.deathDate) || 'Presente'}</span>
                                        {selectedMember.birthPlace && <span className="flex items-center"><MapPin className="w-4 h-4 mr-1 text-rose-400"/> {selectedMember.birthPlace}</span>}
                                    </div>
 
@@ -735,14 +1131,17 @@ export const Genealogy: React.FC = () => {
 
                                         {/* Add Relations Actions */}
                                         <div className="mb-8 grid grid-cols-2 gap-2">
-                                            <button onClick={() => handleAddNew({ spouseId: selectedMember.id })} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center">
+                                            <button onClick={() => setConnectionMode({ type: 'SPOUSE', sourceId: selectedMember.id })} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center">
                                                 <Heart className="w-3 h-3 mr-2 text-rose-500"/> Añadir Cónyuge
                                             </button>
-                                            <button onClick={() => handleAddNew({ fatherId: selectedMember.id })} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center">
-                                                <UserPlus className="w-3 h-3 mr-2 text-rose-500"/> Añadir Hijo
+                                            <button onClick={() => setConnectionMode({ type: 'CHILD', sourceId: selectedMember.id })} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center">
+                                                <Baby className="w-3 h-3 mr-2 text-rose-500"/> Añadir Hijo/a
                                             </button>
-                                            <button onClick={() => handleAddNew()} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center col-span-2">
-                                                <UserPlus className="w-3 h-3 mr-2 text-rose-500"/> Añadir Padre/Madre (Vincular manual)
+                                            <button onClick={() => setConnectionMode({ type: 'FATHER', sourceId: selectedMember.id })} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center">
+                                                <UserPlus className="w-3 h-3 mr-2 text-rose-500"/> Añadir Padre
+                                            </button>
+                                            <button onClick={() => setConnectionMode({ type: 'MOTHER', sourceId: selectedMember.id })} className="bg-zinc-100 hover:bg-zinc-200 text-zinc-700 p-3 rounded-xl text-xs font-bold flex items-center justify-center">
+                                                <UserPlus className="w-3 h-3 mr-2 text-rose-500"/> Añadir Madre
                                             </button>
                                         </div>
 
@@ -789,49 +1188,57 @@ export const Genealogy: React.FC = () => {
 
                                    {activeTab === 'GALLERY' && (
                                        <div className="space-y-6">
+                                           {/* Upload Section */}
+                                           <div className="bg-zinc-50 rounded-2xl p-4 border border-zinc-100 mb-6">
+                                                <h4 className="font-bold text-zinc-900 mb-4 text-sm flex items-center"><Upload className="w-4 h-4 mr-2"/> Subir Recuerdo</h4>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <label className="cursor-pointer bg-white p-3 rounded-xl border border-zinc-200 hover:border-rose-300 hover:bg-rose-50 transition-all flex flex-col items-center justify-center text-center">
+                                                        <Camera className="w-5 h-5 text-zinc-400 mb-1"/>
+                                                        <span className="text-xs font-bold text-zinc-600">Cámara</span>
+                                                        <input type="file" className="hidden" accept="image/*" capture="environment" onChange={handlePersonalMediaUpload} />
+                                                    </label>
+                                                    <label className="cursor-pointer bg-white p-3 rounded-xl border border-zinc-200 hover:border-rose-300 hover:bg-rose-50 transition-all flex flex-col items-center justify-center text-center">
+                                                        <ImageIcon className="w-5 h-5 text-zinc-400 mb-1"/>
+                                                        <span className="text-xs font-bold text-zinc-600">Galería</span>
+                                                        <input type="file" className="hidden" accept="image/*,video/*,application/pdf" onChange={handlePersonalMediaUpload} />
+                                                    </label>
+                                                </div>
+                                                {isUploadingMedia && <p className="text-xs text-rose-500 font-bold mt-2 text-center animate-pulse">Subiendo...</p>}
+                                           </div>
+
                                            {/* Tagged Media (Album) */}
                                            <div>
                                                 <h4 className="font-bold text-zinc-900 mb-3 flex items-center uppercase text-xs tracking-widest"><Camera className="w-4 h-4 mr-2 text-rose-500"/> Multimedia</h4>
                                                 {taggedMedia.length > 0 ? (
                                                     <div className="grid grid-cols-3 gap-2">
-                                                        {taggedMedia.map(item => (
-                                                            <button key={item.id} onClick={() => setPreviewMedia(item)} className="aspect-square rounded-xl overflow-hidden bg-zinc-100 hover:opacity-90 transition-opacity border border-zinc-200 relative group">
-                                                                {item.type === MediaType.PHOTO && <img src={item.url} className="w-full h-full object-cover"/>}
-                                                                {item.type === MediaType.VIDEO && <div className="w-full h-full flex items-center justify-center bg-black/10"><Video className="w-6 h-6 text-zinc-600"/></div>}
-                                                                {item.type === MediaType.DOCUMENT && <div className="w-full h-full flex items-center justify-center bg-rose-50"><FileText className="w-6 h-6 text-rose-400"/></div>}
-                                                                
-                                                                {item.type !== MediaType.PHOTO && (
-                                                                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 bg-black/20 transition-opacity">
-                                                                        <span className="text-[10px] font-bold text-white bg-black/50 px-2 rounded-full">{item.type}</span>
+                                                        {taggedMedia.map(m => (
+                                                            <div key={m.id} className="aspect-square bg-zinc-100 rounded-lg overflow-hidden relative group">
+                                                                {m.type === MediaType.PHOTO ? (
+                                                                    <img src={m.url} className="w-full h-full object-cover"/>
+                                                                ) : (
+                                                                    <div className="w-full h-full flex items-center justify-center text-zinc-400 bg-zinc-200">
+                                                                        {m.type === MediaType.VIDEO ? <Video className="w-6 h-6"/> : <FileText className="w-6 h-6"/>}
                                                                     </div>
                                                                 )}
-                                                            </button>
-                                                        ))}
-                                                    </div>
-                                                ) : (
-                                                    <p className="text-sm text-zinc-400 italic bg-zinc-50 p-4 rounded-xl text-center">No hay fotos o videos etiquetados.</p>
-                                                )}
-                                           </div>
-
-                                           {/* Tagged Memories (Posts) */}
-                                           <div>
-                                                <h4 className="font-bold text-zinc-900 mb-3 flex items-center uppercase text-xs tracking-widest"><MessageSquare className="w-4 h-4 mr-2 text-rose-500"/> Memorias Escritas</h4>
-                                                {taggedPosts.length > 0 ? (
-                                                    <div className="space-y-3">
-                                                        {taggedPosts.map(post => (
-                                                            <div key={post.id} className="bg-white border border-zinc-100 p-4 rounded-xl shadow-sm hover:bg-zinc-50 transition-colors">
-                                                                <h5 className="font-bold text-zinc-800 text-sm font-serif mb-1">{post.title}</h5>
-                                                                <p className="text-xs text-zinc-500 line-clamp-2 italic mb-2">"{post.content}"</p>
-                                                                <div className="flex justify-between items-center text-[10px] text-zinc-400 font-bold uppercase">
-                                                                    <span>Por: {post.authorName}</span>
-                                                                    <span>{new Date(post.date).toLocaleDateString()}</span>
-                                                                </div>
                                                             </div>
                                                         ))}
                                                     </div>
-                                                ) : (
-                                                    <p className="text-sm text-zinc-400 italic bg-zinc-50 p-4 rounded-xl text-center">No aparece en ninguna memoria escrita.</p>
-                                                )}
+                                                ) : <p className="text-xs text-zinc-400 italic">No hay fotos etiquetadas.</p>}
+                                           </div>
+
+                                            {/* Tagged Posts (Memories) */}
+                                            <div>
+                                                <h4 className="font-bold text-zinc-900 mb-3 flex items-center uppercase text-xs tracking-widest"><MessageSquare className="w-4 h-4 mr-2 text-rose-500"/> Historias</h4>
+                                                {taggedPosts.length > 0 ? (
+                                                    <div className="space-y-2">
+                                                        {taggedPosts.map(p => (
+                                                            <div key={p.id} className="bg-zinc-50 p-3 rounded-xl border border-zinc-100">
+                                                                <p className="font-bold text-zinc-800 text-sm">{p.title}</p>
+                                                                <p className="text-xs text-zinc-500 line-clamp-2 mt-1">{p.content}</p>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : <p className="text-xs text-zinc-400 italic">No hay historias etiquetadas.</p>}
                                            </div>
                                        </div>
                                    )}
@@ -840,23 +1247,6 @@ export const Genealogy: React.FC = () => {
                        );
                    })() : null}
                </div>
-           </div>
-       )}
-
-       {/* Lightbox Overlay for Album Photos */}
-       {previewMedia && (
-           <div className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]" onClick={() => setPreviewMedia(null)}>
-                <button className="absolute top-4 right-4 text-white/50 hover:text-white"><X size={32}/></button>
-                {previewMedia.type === MediaType.PHOTO && <img src={previewMedia.url} className="max-w-full max-h-[80vh] rounded-lg shadow-2xl" onClick={e => e.stopPropagation()}/>}
-                {previewMedia.type === MediaType.VIDEO && <video src={previewMedia.url} controls className="max-w-full max-h-[80vh] rounded-lg shadow-2xl" onClick={e => e.stopPropagation()}/>}
-                {previewMedia.type === MediaType.DOCUMENT && (
-                    <div className="bg-white p-8 rounded-xl text-center" onClick={e => e.stopPropagation()}>
-                        <FileText className="w-16 h-16 mx-auto mb-4 text-rose-500"/>
-                        <p className="font-bold mb-4">{previewMedia.title}</p>
-                        <a href={previewMedia.url} target="_blank" rel="noreferrer" className="bg-zinc-900 text-white px-6 py-2 rounded-full font-bold text-sm">Ver Documento</a>
-                    </div>
-                )}
-                <p className="mt-4 text-white font-serif font-bold text-xl">{previewMedia.title}</p>
            </div>
        )}
     </div>

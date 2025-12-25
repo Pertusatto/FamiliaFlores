@@ -171,7 +171,7 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
                  ) : (
                    <h3 className="font-bold text-2xl font-serif text-stone-800">{ann.title}</h3>
                  )}
-                <span className="text-xs font-bold text-rose-400 uppercase tracking-widest border border-rose-100 px-3 py-1 rounded-full bg-white">{ann.date}</span>
+                <span className="text-xs font-bold text-rose-400 uppercase tracking-widest border border-rose-100 px-3 py-1 rounded-full bg-white">{new Date(ann.date).toLocaleDateString()}</span>
               </div>
               
               {editingId === ann.id ? (

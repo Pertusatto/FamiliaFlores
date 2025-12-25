@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { User, UserRole, Booking, RoomType, BookingStatus, Announcement } from '../types';
+import { User, UserRole, Booking, RoomType, BookingStatus, Announcement, RoomDetail } from '../types';
 import { mockService } from '../services/mockService';
 import { addDays, format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, isWithinInterval, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Check, X, Lock, Plus, CalendarOff, Trash2, ShieldAlert, Megaphone, Edit2, Save, Search } from 'lucide-react';
+import { Check, X, Lock, Plus, CalendarOff, Trash2, ShieldAlert, Megaphone, Edit2, Save, Search, Calendar as CalendarIcon, Info } from 'lucide-react';
 import { RichText } from '../components/RichText';
 
 interface EstanciasProps {
@@ -12,6 +12,7 @@ interface EstanciasProps {
 
 export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [roomDetails, setRoomDetails] = useState<RoomDetail[]>([]);
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [searchTerm, setSearchTerm] = useState('');
   
@@ -25,6 +26,10 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
 
   // Admin State
   const [adminMode, setAdminMode] = useState<'BLOCK' | 'APPROVE' | null>(null);
+
+  // Room Details Editing (Admin)
+  const [editingRoomId, setEditingRoomId] = useState<RoomType | null>(null);
+  const [editRoomDesc, setEditRoomDesc] = useState('');
 
   // Announcements State
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -42,8 +47,10 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   const refreshData = async () => {
       const b = await mockService.getBookings();
       const a = await mockService.getAnnouncements();
+      const r = await mockService.getRoomDetails();
       setBookings(b);
       setAnnouncements(a);
+      setRoomDetails(r);
   };
 
   const isAdmin = user.role === UserRole.ADMIN;
@@ -178,6 +185,20 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
      }
   }
 
+  // Room Details Handlers
+  const handleEditRoom = (room: RoomType, currentDesc: string) => {
+      setEditingRoomId(room);
+      setEditRoomDesc(currentDesc);
+  };
+
+  const handleSaveRoom = async () => {
+      if(editingRoomId) {
+          await mockService.updateRoomDetails({ id: editingRoomId, description: editRoomDesc });
+          setEditingRoomId(null);
+          refreshData();
+      }
+  };
+
   // Announcement Handlers
   const handleEditAnn = (ann: Announcement) => {
     setEditingAnnId(ann.id);
@@ -240,6 +261,52 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
         <div className="xl:col-span-2 space-y-8">
+            
+            {/* Room Information Section */}
+            <div className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 p-8">
+                <h3 className="font-serif font-bold text-2xl text-zinc-800 mb-6 flex items-center">
+                    <Info className="w-5 h-5 mr-2 text-rose-500"/> Información de Alojamientos
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {Object.values(RoomType).map(room => {
+                        const detail = roomDetails.find(r => r.id === room);
+                        const description = detail?.description || 'Sin descripción disponible.';
+                        
+                        return (
+                            <div key={room} className="bg-zinc-50 rounded-2xl p-6 border border-zinc-100 relative group hover:shadow-md transition-shadow">
+                                <h4 className="font-bold text-zinc-900 text-lg mb-2">{room}</h4>
+                                {editingRoomId === room ? (
+                                    <div className="space-y-3">
+                                        <textarea 
+                                            value={editRoomDesc}
+                                            onChange={e => setEditRoomDesc(e.target.value)}
+                                            className="w-full p-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-rose-200"
+                                            rows={4}
+                                        />
+                                        <div className="flex justify-end gap-2">
+                                            <button onClick={() => setEditingRoomId(null)} className="text-xs text-zinc-500 font-bold">Cancelar</button>
+                                            <button onClick={handleSaveRoom} className="text-xs bg-zinc-900 text-white px-3 py-1 rounded-full">Guardar</button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <p className="text-zinc-600 text-sm leading-relaxed min-h-[60px]">{description}</p>
+                                )}
+                                
+                                {isAdmin && editingRoomId !== room && (
+                                    <button 
+                                        onClick={() => handleEditRoom(room, description)}
+                                        className="absolute top-4 right-4 text-zinc-400 hover:text-zinc-800 opacity-0 group-hover:opacity-100 transition-opacity"
+                                        title="Editar descripción"
+                                    >
+                                        <Edit2 className="w-4 h-4" />
+                                    </button>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+
             {/* Calendar View */}
             <div className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 p-10 overflow-hidden">
                 <div className="flex justify-between items-center mb-8">
@@ -429,13 +496,31 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                 </div>
 
                 <div className="grid grid-cols-2 gap-4">
-                  <div>
+                  <div className="relative">
                     <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Llegada</label>
-                    <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className={`w-full p-4 border-none rounded-2xl font-bold outline-none ${adminMode === 'BLOCK' ? 'bg-zinc-800 text-white focus:ring-zinc-600' : 'bg-zinc-50 text-zinc-800 focus:ring-rose-100'}`} />
+                    <div className={`flex items-center rounded-2xl overflow-hidden ${adminMode === 'BLOCK' ? 'bg-zinc-800' : 'bg-zinc-50 focus-within:ring-2 focus-within:ring-rose-200'}`}>
+                        <div className="pl-4 text-zinc-400"><CalendarIcon size={18}/></div>
+                        <input 
+                            type="date" 
+                            required 
+                            value={startDate} 
+                            onChange={(e) => setStartDate(e.target.value)} 
+                            className={`w-full p-4 border-none font-bold outline-none bg-transparent ${adminMode === 'BLOCK' ? 'text-white' : 'text-zinc-800'}`} 
+                        />
+                    </div>
                   </div>
-                  <div>
+                  <div className="relative">
                     <label className="block text-xs font-bold text-zinc-400 uppercase tracking-widest mb-2">Salida</label>
-                    <input type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} className={`w-full p-4 border-none rounded-2xl font-bold outline-none ${adminMode === 'BLOCK' ? 'bg-zinc-800 text-white focus:ring-zinc-600' : 'bg-zinc-50 text-zinc-800 focus:ring-rose-100'}`} />
+                    <div className={`flex items-center rounded-2xl overflow-hidden ${adminMode === 'BLOCK' ? 'bg-zinc-800' : 'bg-zinc-50 focus-within:ring-2 focus-within:ring-rose-200'}`}>
+                        <div className="pl-4 text-zinc-400"><CalendarIcon size={18}/></div>
+                        <input 
+                            type="date" 
+                            required 
+                            value={endDate} 
+                            onChange={(e) => setEndDate(e.target.value)} 
+                            className={`w-full p-4 border-none font-bold outline-none bg-transparent ${adminMode === 'BLOCK' ? 'text-white' : 'text-zinc-800'}`} 
+                        />
+                    </div>
                   </div>
                 </div>
 
