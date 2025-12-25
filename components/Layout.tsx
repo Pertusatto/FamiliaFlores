@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
-import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera } from 'lucide-react';
+import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera, Mail, HeartHandshake } from 'lucide-react';
 import { mockService } from '../services/mockService';
 
 interface LayoutProps {
@@ -14,14 +14,15 @@ interface LayoutProps {
 
 export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, currentPage, onNavigate, onUserUpdate }) => {
   const [isSidebarOpen, setSidebarOpen] = useState(false);
-  const [logoUrl, setLogoUrl] = useState(mockService.getLogoUrl());
+  const [logoUrl, setLogoUrl] = useState('');
 
-  // Listen for potential logo changes (simplified)
   useEffect(() => {
+      mockService.getLogoUrl().then(setLogoUrl);
       const interval = setInterval(() => {
-          const current = mockService.getLogoUrl();
-          if(current !== logoUrl) setLogoUrl(current);
-      }, 1000); // Check every second for logo updates in local storage from other components
+          mockService.getLogoUrl().then(url => {
+              if (url !== logoUrl) setLogoUrl(url);
+          });
+      }, 2000); 
       return () => clearInterval(interval);
   }, [logoUrl]);
 
@@ -29,7 +30,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       const newUrl = await mockService.uploadFile(file);
-      mockService.updateLogoUrl(newUrl);
+      await mockService.updateLogoUrl(newUrl);
       setLogoUrl(newUrl);
     }
   };
@@ -38,9 +39,16 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
     if (user && e.target.files && e.target.files[0]) {
         const file = e.target.files[0];
         const newUrl = await mockService.uploadFile(file);
-        mockService.updateUserAvatar(user.id, newUrl);
+        await mockService.updateUserAvatar(user.id, newUrl);
         if (onUserUpdate) onUserUpdate({ ...user, avatar: newUrl });
     }
+  };
+
+  const toggleNewsletter = async () => {
+      if(user) {
+          await mockService.toggleNewsletterSubscription(user.id);
+          if (onUserUpdate) onUserUpdate({ ...user, newsletterSubscribed: !user.newsletterSubscribed });
+      }
   };
 
   if (!user) return <>{children}</>;
@@ -49,9 +57,9 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
     if (restrictedTo && !restrictedTo.includes(user.role)) return null;
     
     // Visitante restrictions
-    if (user.role === UserRole.VISITANTE && (page === 'genealogy' || page === 'album' || page === 'admin' || page === 'games' || page === 'gabinete')) return null;
+    if (user.role === UserRole.VISITANTE && (page === 'genealogy' || page === 'album' || page === 'admin' || page === 'games' || page === 'gabinete' || page === 'familia')) return null;
     // Colaborador restrictions
-    if (user.role === UserRole.COLABORADOR && (page === 'album' || page === 'genealogy' || page === 'admin' || page === 'games' || page === 'gabinete')) return null;
+    if (user.role === UserRole.COLABORADOR && (page === 'album' || page === 'genealogy' || page === 'admin' || page === 'games' || page === 'gabinete' || page === 'familia')) return null;
 
     const isActive = currentPage === page;
     return (
@@ -78,7 +86,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       <div className="lg:hidden fixed top-0 w-full bg-zinc-900 z-20 px-6 py-4 flex justify-between items-center shadow-md">
         <div className="flex items-center space-x-3">
            <div className="w-8 h-8 rounded-full bg-white p-0.5 flex items-center justify-center overflow-hidden">
-             <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover" />
+             {logoUrl && <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover" />}
            </div>
            <span className="font-serif text-xl font-bold text-white">Familia Flores</span>
         </div>
@@ -96,7 +104,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
         <div className="flex flex-col items-center justify-center py-8 border-b border-zinc-50 relative group">
           <div className="relative">
             <div className="w-28 h-28 mb-4 rounded-full bg-rose-50 p-1 flex items-center justify-center shadow-sm border-2 border-white overflow-hidden">
-              <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover rounded-full" />
+              {logoUrl ? <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover rounded-full" /> : <div className="w-full h-full bg-gray-200 animate-pulse"></div>}
             </div>
             
             {/* Admin Edit Logo Button */}
@@ -133,16 +141,31 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
                     />
                 </label>
             </div>
-            <div>
-              <p className="text-sm font-bold text-zinc-900 font-serif">{user.name}</p>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-zinc-900 font-serif truncate">{user.name}</p>
               <p className="text-xs text-rose-600 font-bold uppercase tracking-widest">{user.role.toLowerCase()}</p>
             </div>
           </div>
+          {/* Newsletter Toggle */}
+          {user.role !== UserRole.VISITANTE && (
+              <div className="mt-4 px-2 flex items-center justify-between">
+                  <span className="text-xs font-bold text-zinc-400 flex items-center">
+                      <Mail className="w-3 h-3 mr-1"/> Boletín Mensual
+                  </span>
+                  <button 
+                    onClick={toggleNewsletter}
+                    className={`w-8 h-4 rounded-full p-0.5 transition-colors ${user.newsletterSubscribed ? 'bg-rose-500' : 'bg-zinc-200'}`}
+                  >
+                      <div className={`w-3 h-3 bg-white rounded-full shadow-sm transform transition-transform ${user.newsletterSubscribed ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                  </button>
+              </div>
+          )}
         </div>
 
         <nav className="flex-1 overflow-y-auto px-4 space-y-1">
           <NavItem page="home" icon={Home} label="Inicio" />
           <NavItem page="genealogy" icon={Users} label="Árbol Genealógico" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
+          <NavItem page="familia" icon={HeartHandshake} label="Comunidad" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
           <NavItem page="album" icon={ImageIcon} label="Álbum Familiar" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
           <NavItem page="memories" icon={BookOpen} label="Memorias" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
           <NavItem page="games" icon={Gamepad2} label="Reto Familiar" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />

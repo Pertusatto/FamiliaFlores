@@ -9,8 +9,9 @@ import { LosVelez } from './pages/LosVelez';
 import { Admin } from './pages/Admin';
 import { Album } from './pages/Album'; 
 import { Games } from './pages/Games';
-import { Gabinete } from './pages/Gabinete'; // New Import
-import { Fundacion } from './pages/Fundacion'; // New Import
+import { Gabinete } from './pages/Gabinete'; 
+import { Fundacion } from './pages/Fundacion'; 
+import { FamilyDirectory } from './pages/FamilyDirectory'; // New Import
 import { User, UserRole } from './types';
 import { mockService } from './services/mockService';
 
@@ -18,12 +19,9 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [currentPage, setCurrentPage] = useState('home');
 
-  const handleLogin = (email: string) => {
-    const foundUser = mockService.login(email);
-    if (foundUser) {
-      setUser(foundUser);
-      setCurrentPage('home');
-    }
+  const handleLogin = (validatedUser: User) => {
+    setUser(validatedUser);
+    setCurrentPage('home');
   };
 
   const handleLogout = () => {
@@ -66,6 +64,9 @@ export default function App() {
       case 'gabinete':
         if (user.role === UserRole.VISITANTE || user.role === UserRole.COLABORADOR) return <div className="p-8 text-center text-rose-500 font-bold bg-white rounded-3xl">Acceso Restringido a Familia</div>;
         return <Gabinete user={user} />;
+      case 'familia': // New Route
+        if (user.role === UserRole.VISITANTE || user.role === UserRole.COLABORADOR) return <div className="p-8 text-center text-rose-500 font-bold bg-white rounded-3xl">Acceso Restringido a Familia</div>;
+        return <FamilyDirectory user={user} />;
       case 'losvelez':
         return <LosVelez user={user} />;
       case 'fundacion':

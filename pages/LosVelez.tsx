@@ -9,15 +9,29 @@ interface LosVelezProps {
 }
 
 export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
-  const [content, setContent] = useState<LosVelezContent>(mockService.getVelezContent());
+  const [content, setContent] = useState<LosVelezContent>({
+      title: '', description: '', heroImage: '', highlights: []
+  });
   const [isEditing, setIsEditing] = useState(false);
-  const [editData, setEditData] = useState<LosVelezContent>(content);
+  const [editData, setEditData] = useState<LosVelezContent>({
+      title: '', description: '', heroImage: '', highlights: []
+  });
   const [searchTerm, setSearchTerm] = useState('');
 
   const canEdit = user.role === UserRole.ADMIN;
 
-  const handleSave = () => {
-    mockService.updateVelezContent(editData);
+  useEffect(() => {
+    refreshContent();
+  }, []);
+
+  const refreshContent = async () => {
+      const data = await mockService.getVelezContent();
+      setContent(data);
+      setEditData(data);
+  };
+
+  const handleSave = async () => {
+    await mockService.updateVelezContent(editData);
     setContent(editData);
     setIsEditing(false);
   };

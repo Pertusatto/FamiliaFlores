@@ -22,8 +22,13 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
   const [searchTerm, setSearchTerm] = useState('');
 
   useEffect(() => {
-    setAnnouncements(mockService.getAnnouncements());
+    refreshAnnouncements();
   }, []);
+
+  const refreshAnnouncements = async () => {
+      const data = await mockService.getAnnouncements();
+      setAnnouncements(data);
+  };
 
   const isAdmin = user.role === UserRole.ADMIN;
   const isFamily = user.role === UserRole.FAMILIA || user.role === UserRole.ADMIN;
@@ -42,29 +47,29 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
     setEditMessage(ann.message);
   };
 
-  const handleSave = (id: string) => {
-    mockService.updateAnnouncement(id, editMessage, editTitle);
-    setAnnouncements([...mockService.getAnnouncements()]);
+  const handleSave = async (id: string) => {
+    await mockService.updateAnnouncement(id, editMessage, editTitle);
+    refreshAnnouncements();
     setEditingId(null);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if(window.confirm("¿Eliminar este anuncio permanentemente?")) {
-      mockService.deleteAnnouncement(id);
-      setAnnouncements([...mockService.getAnnouncements()]);
+      await mockService.deleteAnnouncement(id);
+      refreshAnnouncements();
     }
   };
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
     if (!newTitle || !newMessage) return;
-    mockService.addAnnouncement({
+    await mockService.addAnnouncement({
       id: Date.now().toString(),
       title: newTitle,
       message: newMessage,
       date: new Date().toISOString().split('T')[0],
       type: 'GENERAL'
     });
-    setAnnouncements([...mockService.getAnnouncements()]);
+    refreshAnnouncements();
     setIsAdding(false);
     setNewTitle('');
     setNewMessage('');

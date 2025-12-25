@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { mockService } from '../services/mockService';
-import { UserRole, UserStatus } from '../types';
-import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users } from 'lucide-react';
+import { UserRole, UserStatus, User } from '../types';
+import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye } from 'lucide-react';
 
 export const Admin: React.FC = () => {
-  const [users, setUsers] = useState(mockService.getUsers());
-  const [activeTab, setActiveTab] = useState<'USERS' | 'PENDING'>('USERS');
+  const [users, setUsers] = useState<User[]>([]);
+  const [activeTab, setActiveTab] = useState<'USERS' | 'PENDING' | 'NEWSLETTER'>('USERS');
   const [isCreating, setIsCreating] = useState(false);
   const [newUser, setNewUser] = useState({
       name: '',
@@ -14,50 +14,84 @@ export const Admin: React.FC = () => {
   });
   const [searchTerm, setSearchTerm] = useState('');
   
+  // Newsletter State
+  const [newsletterStatus, setNewsletterStatus] = useState<string | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
+  const [previewContent, setPreviewContent] = useState('');
+  
   // State for approving a pending user
   const [approvingUser, setApprovingUser] = useState<string | null>(null);
   const [approveRole, setApproveRole] = useState<UserRole>(UserRole.FAMILIA);
 
-  const handleDelete = (id: string) => {
+  useEffect(() => {
+    refreshUsers();
+  }, []);
+
+  const refreshUsers = async () => {
+    const data = await mockService.getUsers();
+    setUsers(data);
+  };
+
+  const handleDelete = async (id: string) => {
     if (window.confirm('¿Seguro que quieres eliminar este usuario?')) {
-      mockService.deleteUser(id);
-      setUsers([...mockService.getUsers()]);
+      await mockService.deleteUser(id);
+      refreshUsers();
     }
   };
 
-  const handleToggleStatus = (id: string, currentStatus: UserStatus) => {
+  const handleToggleStatus = async (id: string, currentStatus: UserStatus) => {
       const newStatus = currentStatus === UserStatus.ACTIVE ? UserStatus.SUSPENDED : UserStatus.ACTIVE;
       const action = newStatus === UserStatus.SUSPENDED ? 'suspender' : 'activar';
       
       if(window.confirm(`¿Estás seguro de que quieres ${action} el acceso a este usuario?`)) {
-          mockService.updateUserStatus(id, newStatus);
-          setUsers([...mockService.getUsers()]);
+          await mockService.updateUserStatus(id, newStatus);
+          refreshUsers();
       }
   };
 
-  const handleApprove = (id: string) => {
-      mockService.updateUserStatus(id, UserStatus.ACTIVE);
-      mockService.updateUserRole(id, approveRole);
-      setUsers([...mockService.getUsers()]);
+  const handleApprove = async (id: string) => {
+      await mockService.updateUserStatus(id, UserStatus.ACTIVE);
+      await mockService.updateUserRole(id, approveRole);
+      refreshUsers();
       setApprovingUser(null);
   };
 
-  const handleCreateUser = (e: React.FormEvent) => {
+  const handleCreateUser = async (e: React.FormEvent) => {
       e.preventDefault();
       if(!newUser.name || !newUser.email) return;
 
-      mockService.addUser({
+      await mockService.addUser({
           id: Date.now().toString(),
           name: newUser.name,
           email: newUser.email,
           role: newUser.role,
           status: UserStatus.ACTIVE,
-          avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(newUser.name)}&background=random`
+          avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(newUser.name)}&background=random`,
+          newsletterSubscribed: true,
+          password: 'password'
       });
 
-      setUsers([...mockService.getUsers()]);
+      refreshUsers();
       setIsCreating(false);
       setNewUser({ name: '', email: '', role: UserRole.FAMILIA });
+  };
+
+  const handleGeneratePreview = () => {
+      const content = mockService.generateNewsletterPreview();
+      setPreviewContent(content);
+      setShowPreview(true);
+  };
+
+  const handleSendNewsletter = async () => {
+      setShowPreview(false);
+      setNewsletterStatus('Enviando boletín...');
+      const result = await mockService.sendMonthlyNewsletter(previewContent);
+      if(result.success) {
+          setNewsletterStatus(`¡Enviado exitosamente a ${result.count} suscriptores!`);
+          setTimeout(() => setNewsletterStatus(null), 4000);
+      } else {
+          setNewsletterStatus('Error al enviar.');
+      }
   };
 
   const filteredUsers = users.filter(u => 
@@ -75,7 +109,7 @@ export const Admin: React.FC = () => {
            <p className="text-stone-500 mt-2 font-light">Gestión de usuarios y permisos del sistema.</p>
         </div>
         
-        <div className="flex gap-4 w-full md:w-auto items-center">
+        <div className="flex gap-4 w-full md:w-auto items-center flex-wrap">
              <div className="flex bg-white rounded-full border border-stone-200 p-1 shadow-sm mr-2">
                  <button onClick={() => setActiveTab('USERS')} className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-colors ${activeTab === 'USERS' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
                      <Users size={14}/> Usuarios Activos
@@ -86,18 +120,23 @@ export const Admin: React.FC = () => {
                          <span className="bg-rose-500 text-white text-[10px] px-1.5 rounded-full">{users.filter(u => u.status === UserStatus.PENDING).length}</span>
                      )}
                  </button>
+                 <button onClick={() => setActiveTab('NEWSLETTER')} className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-colors ${activeTab === 'NEWSLETTER' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
+                     <Mail size={14}/> Boletín
+                 </button>
              </div>
              
-             <div className="relative flex-1 md:max-w-xs">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                <input
-                    type="text"
-                    placeholder="Buscar..."
-                    value={searchTerm}
-                    onChange={e => setSearchTerm(e.target.value)}
-                    className="w-full pl-10 pr-4 py-3 bg-white border border-stone-200 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-rose-200"
-                />
-            </div>
+             {activeTab !== 'NEWSLETTER' && (
+                <div className="relative flex-1 md:max-w-xs">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+                    <input
+                        type="text"
+                        placeholder="Buscar..."
+                        value={searchTerm}
+                        onChange={e => setSearchTerm(e.target.value)}
+                        className="w-full pl-10 pr-4 py-3 bg-white border border-stone-200 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-rose-200"
+                    />
+                </div>
+             )}
             
             {activeTab === 'USERS' && (
                 <button 
@@ -110,124 +149,170 @@ export const Admin: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-white rounded-[2.5rem] shadow-sm border border-stone-100 overflow-hidden">
-         <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-stone-100">
-                <thead className="bg-stone-50">
-                <tr>
-                    <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Usuario</th>
-                    <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Rol</th>
-                    <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Estado</th>
-                    <th className="px-8 py-6 text-right text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Acciones</th>
-                </tr>
-                </thead>
-                <tbody className="bg-white divide-y divide-stone-50">
-                {filteredUsers.map(u => (
-                    <tr key={u.id} className="hover:bg-rose-50/30 transition-colors group">
-                        <td className="px-8 py-6 whitespace-nowrap">
-                            <div className="flex items-center">
-                            <img className="h-12 w-12 rounded-full border-2 border-white shadow-sm" src={u.avatar} alt="" />
-                            <div className="ml-4">
-                                <div className="text-base font-bold text-stone-800 font-serif">{u.name}</div>
-                                <div className="text-sm text-stone-500">{u.email}</div>
-                            </div>
-                            </div>
-                        </td>
-                        <td className="px-8 py-6 whitespace-nowrap">
-                            {activeTab === 'PENDING' && approvingUser === u.id ? (
-                                <div className="flex items-center gap-2">
-                                    <select 
-                                        value={approveRole} 
-                                        onChange={(e) => setApproveRole(e.target.value as UserRole)}
-                                        className="text-xs border rounded p-1 bg-white"
-                                    >
-                                        {Object.values(UserRole).map(role => <option key={role} value={role}>{role}</option>)}
-                                    </select>
-                                    <button onClick={() => handleApprove(u.id)} className="text-emerald-600 hover:bg-emerald-50 p-1 rounded"><Check size={16}/></button>
-                                    <button onClick={() => setApprovingUser(null)} className="text-zinc-400 hover:bg-zinc-50 p-1 rounded"><X size={16}/></button>
-                                </div>
-                            ) : (
-                                <span className={`px-4 py-1 inline-flex text-xs leading-5 font-bold rounded-full uppercase tracking-wide
-                                ${u.role === UserRole.ADMIN ? 'bg-stone-100 text-stone-600' : 
-                                    u.role === UserRole.FAMILIA ? 'bg-rose-100 text-rose-800' :
-                                    u.role === UserRole.COLABORADOR ? 'bg-orange-100 text-orange-800' :
-                                    'bg-blue-100 text-blue-600'}`}>
-                                {u.role}
-                                </span>
-                            )}
-                        </td>
-                        <td className="px-8 py-6 whitespace-nowrap">
-                            {u.status === UserStatus.ACTIVE ? (
-                                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
-                                    <UserCheck className="w-3 h-3 mr-1" /> {u.status}
-                                </span>
-                            ) : u.status === UserStatus.PENDING ? (
-                                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-yellow-100 text-yellow-800">
-                                    <Clock className="w-3 h-3 mr-1" /> Solicitud
-                                </span>
-                            ) : (
-                                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-red-100 text-red-800">
-                                    <UserX className="w-3 h-3 mr-1" /> {u.status}
-                                </span>
-                            )}
-                        </td>
-                        <td className="px-8 py-6 whitespace-nowrap text-right text-sm font-medium">
-                            <div className="flex justify-end space-x-3">
-                                {u.role !== UserRole.ADMIN && (
-                                    <>
-                                        {activeTab === 'PENDING' ? (
-                                            <>
-                                                {approvingUser !== u.id && (
-                                                    <button 
-                                                        onClick={() => { setApprovingUser(u.id); setApproveRole(UserRole.FAMILIA); }}
-                                                        className="px-4 py-2 bg-zinc-900 text-white rounded-full text-xs font-bold hover:bg-black transition-colors"
-                                                    >
-                                                        Aprobar
-                                                    </button>
-                                                )}
-                                                <button 
-                                                    onClick={() => handleDelete(u.id)} 
-                                                    className="px-4 py-2 border border-red-200 text-red-500 rounded-full text-xs font-bold hover:bg-red-50 transition-colors"
-                                                >
-                                                    Rechazar
-                                                </button>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <button 
-                                                    onClick={() => handleToggleStatus(u.id, u.status)} 
-                                                    className={`p-2 rounded-full transition-colors ${u.status === UserStatus.ACTIVE ? 'text-stone-400 hover:text-orange-600 hover:bg-orange-50' : 'text-stone-400 hover:text-emerald-600 hover:bg-emerald-50'}`}
-                                                    title={u.status === UserStatus.ACTIVE ? "Suspender Acceso" : "Activar Acceso"}
-                                                >
-                                                    {u.status === UserStatus.ACTIVE ? <ShieldAlert className="w-5 h-5" /> : <UserCheck className="w-5 h-5"/>}
-                                                </button>
-                                                <button 
-                                                    onClick={() => handleDelete(u.id)} 
-                                                    className="p-2 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-full transition-colors"
-                                                    title="Eliminar Usuario"
-                                                >
-                                                    <Trash2 className="w-5 h-5" />
-                                                </button>
-                                            </>
-                                        )}
-                                    </>
-                                )}
-                                {u.role === UserRole.ADMIN && (
-                                    <span className="text-stone-300 italic text-xs py-2 px-3">Principal</span>
-                                )}
-                            </div>
-                        </td>
-                    </tr>
-                ))}
-                {filteredUsers.length === 0 && (
+      {activeTab === 'NEWSLETTER' ? (
+          <div className="bg-white rounded-[2.5rem] shadow-xl border border-stone-100 overflow-hidden relative">
+              <div className="absolute top-0 right-0 w-64 h-64 bg-rose-100/50 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
+              
+              <div className="p-12 text-center relative z-10">
+                  <div className="w-20 h-20 bg-rose-50 rounded-full flex items-center justify-center mx-auto mb-6">
+                      <Mail className="w-10 h-10 text-rose-500"/>
+                  </div>
+                  <h3 className="text-2xl font-serif font-bold text-zinc-900 mb-4">Boletín Mensual de Actividad</h3>
+                  <p className="text-zinc-500 max-w-lg mx-auto mb-8 leading-relaxed">
+                      Esta herramienta genera un resumen con las nuevas <strong>Memorias, Árbol Genealógico y Álbum</strong>, y lo envía por correo electrónico a todos los familiares suscritos.
+                  </p>
+                  
+                  {newsletterStatus ? (
+                      <div className="inline-block px-8 py-4 bg-zinc-900 text-white rounded-xl font-bold animate-[fadeIn_0.5s_ease-out]">
+                          {newsletterStatus}
+                      </div>
+                  ) : (
+                      <div className="flex justify-center gap-4">
+                          <button 
+                            onClick={handleGeneratePreview}
+                            className="bg-white border-2 border-zinc-200 text-zinc-700 px-8 py-4 rounded-full font-bold hover:bg-zinc-50 transition-all flex items-center"
+                          >
+                              <Eye className="w-5 h-5 mr-2"/> Vista Previa
+                          </button>
+                      </div>
+                  )}
+                  
+                  <div className="mt-10 grid grid-cols-3 gap-4 max-w-2xl mx-auto border-t border-zinc-100 pt-8">
+                      <div className="text-center">
+                          <p className="text-3xl font-serif font-bold text-zinc-900">{users.filter(u => u.newsletterSubscribed && u.status === UserStatus.ACTIVE).length}</p>
+                          <p className="text-xs font-bold text-zinc-400 uppercase tracking-widest">Suscriptores</p>
+                      </div>
+                      <div className="text-center border-l border-zinc-100">
+                          <p className="text-3xl font-serif font-bold text-zinc-900">Mensual</p>
+                          <p className="text-xs font-bold text-zinc-400 uppercase tracking-widest">Frecuencia</p>
+                      </div>
+                      <div className="text-center border-l border-zinc-100">
+                          <p className="text-3xl font-serif font-bold text-zinc-900">Auto</p>
+                          <p className="text-xs font-bold text-zinc-400 uppercase tracking-widest">Contenido</p>
+                      </div>
+                  </div>
+              </div>
+          </div>
+      ) : (
+        <div className="bg-white rounded-[2.5rem] shadow-sm border border-stone-100 overflow-hidden">
+            <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-stone-100">
+                    <thead className="bg-stone-50">
                     <tr>
-                        <td colSpan={4} className="px-8 py-6 text-center text-stone-400 italic">No se encontraron registros.</td>
+                        <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Usuario</th>
+                        <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Rol</th>
+                        <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Estado</th>
+                        <th className="px-8 py-6 text-right text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Acciones</th>
                     </tr>
-                )}
-                </tbody>
-            </table>
-         </div>
-      </div>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-stone-50">
+                    {filteredUsers.map(u => (
+                        <tr key={u.id} className="hover:bg-rose-50/30 transition-colors group">
+                            <td className="px-8 py-6 whitespace-nowrap">
+                                <div className="flex items-center">
+                                <img className="h-12 w-12 rounded-full border-2 border-white shadow-sm" src={u.avatar} alt="" />
+                                <div className="ml-4">
+                                    <div className="text-base font-bold text-stone-800 font-serif">{u.name}</div>
+                                    <div className="text-sm text-stone-500">{u.email}</div>
+                                </div>
+                                </div>
+                            </td>
+                            <td className="px-8 py-6 whitespace-nowrap">
+                                {activeTab === 'PENDING' && approvingUser === u.id ? (
+                                    <div className="flex items-center gap-2">
+                                        <select 
+                                            value={approveRole} 
+                                            onChange={(e) => setApproveRole(e.target.value as UserRole)}
+                                            className="text-xs border rounded p-1 bg-white"
+                                        >
+                                            {Object.values(UserRole).map(role => <option key={role} value={role}>{role}</option>)}
+                                        </select>
+                                        <button onClick={() => handleApprove(u.id)} className="text-emerald-600 hover:bg-emerald-50 p-1 rounded"><Check size={16}/></button>
+                                        <button onClick={() => setApprovingUser(null)} className="text-zinc-400 hover:bg-zinc-50 p-1 rounded"><X size={16}/></button>
+                                    </div>
+                                ) : (
+                                    <span className={`px-4 py-1 inline-flex text-xs leading-5 font-bold rounded-full uppercase tracking-wide
+                                    ${u.role === UserRole.ADMIN ? 'bg-stone-100 text-stone-600' : 
+                                        u.role === UserRole.FAMILIA ? 'bg-rose-100 text-rose-800' :
+                                        u.role === UserRole.COLABORADOR ? 'bg-orange-100 text-orange-800' :
+                                        'bg-blue-100 text-blue-600'}`}>
+                                    {u.role}
+                                    </span>
+                                )}
+                            </td>
+                            <td className="px-8 py-6 whitespace-nowrap">
+                                {u.status === UserStatus.ACTIVE ? (
+                                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                                        <UserCheck className="w-3 h-3 mr-1" /> {u.status}
+                                    </span>
+                                ) : u.status === UserStatus.PENDING ? (
+                                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-yellow-100 text-yellow-800">
+                                        <Clock className="w-3 h-3 mr-1" /> Solicitud
+                                    </span>
+                                ) : (
+                                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-red-100 text-red-800">
+                                        <UserX className="w-3 h-3 mr-1" /> {u.status}
+                                    </span>
+                                )}
+                            </td>
+                            <td className="px-8 py-6 whitespace-nowrap text-right text-sm font-medium">
+                                <div className="flex justify-end space-x-3">
+                                    {u.role !== UserRole.ADMIN && (
+                                        <>
+                                            {activeTab === 'PENDING' ? (
+                                                <>
+                                                    {approvingUser !== u.id && (
+                                                        <button 
+                                                            onClick={() => { setApprovingUser(u.id); setApproveRole(UserRole.FAMILIA); }}
+                                                            className="px-4 py-2 bg-zinc-900 text-white rounded-full text-xs font-bold hover:bg-black transition-colors"
+                                                        >
+                                                            Aprobar
+                                                        </button>
+                                                    )}
+                                                    <button 
+                                                        onClick={() => handleDelete(u.id)} 
+                                                        className="px-4 py-2 border border-red-200 text-red-500 rounded-full text-xs font-bold hover:bg-red-50 transition-colors"
+                                                    >
+                                                        Rechazar
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <button 
+                                                        onClick={() => handleToggleStatus(u.id, u.status)} 
+                                                        className={`p-2 rounded-full transition-colors ${u.status === UserStatus.ACTIVE ? 'text-stone-400 hover:text-orange-600 hover:bg-orange-50' : 'text-stone-400 hover:text-emerald-600 hover:bg-emerald-50'}`}
+                                                        title={u.status === UserStatus.ACTIVE ? "Suspender Acceso" : "Activar Acceso"}
+                                                    >
+                                                        {u.status === UserStatus.ACTIVE ? <ShieldAlert className="w-5 h-5" /> : <UserCheck className="w-5 h-5"/>}
+                                                    </button>
+                                                    <button 
+                                                        onClick={() => handleDelete(u.id)} 
+                                                        className="p-2 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-full transition-colors"
+                                                        title="Eliminar Usuario"
+                                                    >
+                                                        <Trash2 className="w-5 h-5" />
+                                                    </button>
+                                                </>
+                                            )}
+                                        </>
+                                    )}
+                                    {u.role === UserRole.ADMIN && (
+                                        <span className="text-stone-300 italic text-xs py-2 px-3">Principal</span>
+                                    )}
+                                </div>
+                            </td>
+                        </tr>
+                    ))}
+                    {filteredUsers.length === 0 && (
+                        <tr>
+                            <td colSpan={4} className="px-8 py-6 text-center text-stone-400 italic">No se encontraron registros.</td>
+                        </tr>
+                    )}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+      )}
 
       {/* Create User Modal */}
       {isCreating && (
@@ -279,6 +364,36 @@ export const Admin: React.FC = () => {
                           <button type="submit" className="flex-1 py-4 bg-stone-900 text-white rounded-2xl font-bold shadow-lg hover:bg-black transition-colors">Crear</button>
                       </div>
                   </form>
+              </div>
+          </div>
+      )}
+
+      {/* Preview Modal */}
+      {showPreview && (
+          <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-[2.5rem] p-8 max-w-2xl w-full shadow-2xl relative max-h-[90vh] overflow-y-auto">
+                  <button onClick={() => setShowPreview(false)} className="absolute top-6 right-6 text-stone-400 hover:text-stone-800"><X size={20}/></button>
+                  
+                  <div className="text-center mb-6 border-b border-stone-100 pb-4">
+                      <div className="w-12 h-12 bg-rose-50 rounded-full flex items-center justify-center mx-auto mb-2">
+                          <Eye className="w-6 h-6 text-rose-500"/>
+                      </div>
+                      <h3 className="text-xl font-serif font-bold text-stone-800">Vista Previa del Boletín</h3>
+                      <p className="text-xs text-stone-400 uppercase tracking-widest">Contenido a enviar</p>
+                  </div>
+
+                  <div className="bg-stone-50 p-6 rounded-2xl text-stone-700 font-serif whitespace-pre-wrap leading-relaxed text-sm border border-stone-200">
+                      {previewContent}
+                  </div>
+
+                  <div className="mt-8 flex justify-end gap-3">
+                      <button onClick={() => setShowPreview(false)} className="px-6 py-3 text-stone-500 font-bold hover:text-stone-800">
+                          Volver
+                      </button>
+                      <button onClick={handleSendNewsletter} className="bg-rose-600 text-white px-8 py-3 rounded-full font-bold shadow-lg hover:bg-rose-700 transition-all flex items-center">
+                          <Send className="w-4 h-4 mr-2"/> Enviar Ahora
+                      </button>
+                  </div>
               </div>
           </div>
       )}

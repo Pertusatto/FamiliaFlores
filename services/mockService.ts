@@ -1,14 +1,13 @@
-import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType } from '../types';
+import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType, Comment } from '../types';
 
 // --- INITIAL CONSTANTS (Fallback Data) ---
-
 const DEFAULT_LOGO = "https://img.freepik.com/premium-vector/pink-tower-building-watercolor-sketch_1165330-176.jpg?w=360";
 
 const MOCK_USERS: User[] = [
-  { id: '1', name: 'Admin Flores', email: 'admin@flores.com', role: UserRole.ADMIN, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/200' },
-  { id: '2', name: 'Carlos Flores', email: 'carlos@flores.com', role: UserRole.FAMILIA, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/201' },
-  { id: '3', name: 'Elena Visitante', email: 'elena@guest.com', role: UserRole.VISITANTE, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/202' },
-  { id: '4', name: 'Mario Mantenimiento', email: 'mario@work.com', role: UserRole.COLABORADOR, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/203' },
+  { id: '1', name: 'Admin Flores', email: 'admin@flores.com', role: UserRole.ADMIN, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/200', newsletterSubscribed: true, password: 'admin' },
+  { id: '2', name: 'Carlos Flores', email: 'carlos@flores.com', role: UserRole.FAMILIA, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/201', newsletterSubscribed: true, password: 'password' },
+  { id: '3', name: 'Elena Visitante', email: 'elena@guest.com', role: UserRole.VISITANTE, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/202', newsletterSubscribed: false, password: 'password' },
+  { id: '4', name: 'Mario Mantenimiento', email: 'mario@work.com', role: UserRole.COLABORADOR, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/203', newsletterSubscribed: false, password: 'password' },
 ];
 
 const MOCK_ANNOUNCEMENTS: Announcement[] = [
@@ -35,13 +34,10 @@ const MOCK_TREE_MEMBERS: TreeMember[] = [
 ];
 
 const MOCK_HISTORY: HistoricalEvent[] = [
-    // Spain History
     { id: 'h1', year: 1936, title: 'Guerra Civil Española', description: 'Inicio de la Guerra Civil.', type: EventType.SPAIN },
     { id: 'h2', year: 1975, title: 'Transición', description: 'Muerte de Franco e inicio de la democracia.', type: EventType.SPAIN },
     { id: 'h3', year: 1992, title: 'Juegos Olímpicos', description: 'Juegos Olímpicos de Barcelona y Expo Sevilla.', type: EventType.SPAIN },
     { id: 'h4', year: 1931, title: 'Segunda República', description: 'Proclamación de la Segunda República Española.', type: EventType.SPAIN },
-    
-    // Vélez History
     { id: 'v1', year: 1506, title: 'Castillo de los Fajardo', description: 'Inicio de la construcción del Castillo.', type: EventType.VELEZ },
     { id: 'v2', year: 1904, title: 'Venta del Patio', description: 'El Patio de Honor es vendido y trasladado a París, luego a Nueva York.', type: EventType.VELEZ },
     { id: 'v3', year: 2000, title: 'Restauración', description: 'Obras mayores de restauración en el convento de San Luis.', type: EventType.VELEZ },
@@ -82,10 +78,14 @@ const MOCK_POSTS: Post[] = [
     title: 'Verano en los Almendros',
     content: 'Recuerdo cuando el abuelo nos enseñaba a podar los almendros en verano. Qué calor hacía, pero qué bien lo pasábamos luego en la piscina. Fotos aquí: https://photos.google.com',
     tags: ['verano', 'abuelo', 'almendros'],
-    taggedMemberIds: ['t1'], // Tagged Abuelo Antonio
+    taggedMemberIds: ['t1'], 
     date: new Date().toISOString(),
     mediaType: MediaType.PHOTO,
-    isPublic: true
+    isPublic: true,
+    likes: ['1'],
+    comments: [
+        { id: 'c1', userId: '1', userName: 'Admin Flores', content: '¡Qué buenos tiempos aquellos!', createdAt: new Date().toISOString() }
+    ]
   }
 ];
 
@@ -114,8 +114,6 @@ const MOCK_FUNDACION_BLOCKS: FundacionBlock[] = [
   }
 ];
 
-// --- STORAGE HELPERS ---
-
 const STORAGE_KEYS = {
   LOGO: 'ff_logo',
   USERS: 'ff_users',
@@ -140,7 +138,8 @@ const save = (key: string, data: any) => {
   localStorage.setItem(key, JSON.stringify(data));
 };
 
-// --- SERVICE ---
+// Helper for simulating async latency
+const delay = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
 
 class MockService {
   private logoUrl: string;
@@ -171,18 +170,27 @@ class MockService {
     this.podcasts = load(STORAGE_KEYS.PODCASTS, []);
     this.fundacionBlocks = load(STORAGE_KEYS.FUNDACION, MOCK_FUNDACION_BLOCKS);
     this.historicalEvents = MOCK_HISTORY;
-  }
 
-  // --- CLOUD READY SIMULATION HELPERS ---
+    // --- ENFORCE ADMIN EXISTENCE & CREDENTIALS (SELF-HEALING) ---
+    const adminEmail = 'admin@flores.com';
+    const adminPassword = 'admin';
+    const adminIndex = this.users.findIndex(u => u.email.toLowerCase() === adminEmail);
+    
+    if (adminIndex === -1) {
+        const newAdmin: User = { id: '1', name: 'Admin Flores', email: adminEmail, role: UserRole.ADMIN, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/200', newsletterSubscribed: true, password: adminPassword };
+        this.users.unshift(newAdmin);
+    } else {
+        this.users[adminIndex] = { ...this.users[adminIndex], password: adminPassword, role: UserRole.ADMIN, status: UserStatus.ACTIVE };
+    }
+    save(STORAGE_KEYS.USERS, this.users);
+  }
   
   private generateId(): string {
-      // Robust unique ID generation simulating DB auto-inc or UUID
       return Date.now().toString(36) + Math.random().toString(36).substr(2);
   }
 
-  // Simulates an async file upload to a cloud bucket (S3/Firebase Storage).
-  // Currently implements it via Base64 to persist in LocalStorage for the demo.
   async uploadFile(file: File): Promise<string> {
+      await delay(500); // Simulate upload latency
       return new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result as string);
@@ -192,54 +200,121 @@ class MockService {
   }
 
   // --- APP SETTINGS ---
-  getLogoUrl() { return this.logoUrl; }
-  updateLogoUrl(url: string) { 
+  async getLogoUrl(): Promise<string> { await delay(); return this.logoUrl; }
+  async updateLogoUrl(url: string): Promise<void> { 
+    await delay();
     this.logoUrl = url;
     save(STORAGE_KEYS.LOGO, this.logoUrl);
   }
 
   // --- AUTH & USER ---
-  login(email: string): User | undefined { return this.users.find(u => u.email === email); }
-  getUsers() { return this.users; }
-  addUser(user: User) { 
+  async login(email: string, password?: string): Promise<User | undefined> {
+      await delay(300); // Simulate network
+      const normalizedEmail = email.toLowerCase().trim();
+      const user = this.users.find(u => u.email.toLowerCase() === normalizedEmail);
+      if (user && password && user.password === password) {
+          return user;
+      }
+      return undefined; 
+  }
+
+  async getUsers(): Promise<User[]> { await delay(); return [...this.users]; }
+  
+  async addUser(user: User): Promise<void> { 
+    await delay();
     if(!user.id) user.id = this.generateId();
     this.users.push(user); 
     save(STORAGE_KEYS.USERS, this.users);
   }
-  deleteUser(id: string) { 
+
+  async deleteUser(id: string): Promise<void> { 
+    await delay();
     this.users = this.users.filter(u => u.id !== id);
     save(STORAGE_KEYS.USERS, this.users);
   }
-  updateUserStatus(id: string, status: UserStatus) {
+  async updateUserStatus(id: string, status: UserStatus): Promise<void> {
+    await delay();
     const user = this.users.find(u => u.id === id);
     if (user) {
         user.status = status;
         save(STORAGE_KEYS.USERS, this.users);
     }
   }
-  updateUserRole(id: string, role: UserRole) {
+  async updateUserRole(id: string, role: UserRole): Promise<void> {
+      await delay();
       const user = this.users.find(u => u.id === id);
       if (user) {
           user.role = role;
           save(STORAGE_KEYS.USERS, this.users);
       }
   }
-  updateUserAvatar(id: string, avatar: string) {
+  async updateUserAvatar(id: string, avatar: string): Promise<void> {
+      await delay();
       const user = this.users.find(u => u.id === id);
       if (user) {
           user.avatar = avatar;
           save(STORAGE_KEYS.USERS, this.users);
       }
   }
+  async toggleNewsletterSubscription(id: string): Promise<void> {
+      await delay();
+      const user = this.users.find(u => u.id === id);
+      if (user) {
+          user.newsletterSubscribed = !user.newsletterSubscribed;
+          save(STORAGE_KEYS.USERS, this.users);
+      }
+  }
+
+  async sendContactEmail(fromUserId: string, subject: string, message: string): Promise<boolean> {
+      await delay(800);
+      console.log(`[EMAIL] To: Admin | From: ${fromUserId} | Subject: ${subject} | Body: ${message}`);
+      return true;
+  }
+
+  async sendAdminNotification(subject: string, message: string): Promise<void> {
+      await delay(500);
+      const admins = this.users.filter(u => u.role === UserRole.ADMIN);
+      console.log(`[ADMIN NOTIFICATION] To ${admins.length} admins | Subject: ${subject} | Body: ${message}`);
+  }
+
+  generateNewsletterPreview(): string {
+      // Keep sync as it uses internal state
+      const recentPosts = this.posts.slice(0, 3);
+      const recentMedia = this.media.slice(0, 3);
+      const recentTree = this.treeMembers.slice(-3);
+
+      let content = "ESTE MES EN LA FAMILIA FLORES:\n\n";
+      content += "📖 MEMORIAS RECIENTES:\n";
+      recentPosts.length > 0 ? recentPosts.forEach(p => content += `- "${p.title}" por ${p.authorName}\n`) : content += "(Sin nuevas memorias)\n";
+      
+      content += "\n🌳 ACTUALIZACIONES DEL ÁRBOL:\n";
+      recentTree.length > 0 ? recentTree.forEach(m => content += `- Se añadió/editó a: ${m.name}\n`) : content += "(Sin cambios en el árbol)\n";
+
+      content += "\n📸 NUEVO EN EL ÁLBUM:\n";
+      recentMedia.length > 0 ? recentMedia.forEach(m => content += `- ${m.title} (${m.type})\n`) : content += "(Sin fotos nuevas)\n";
+
+      content += "\n---\nEste es un boletín automático. Visita el portal para ver más.";
+      return content;
+  }
+
+  async sendMonthlyNewsletter(customContent?: string): Promise<{success: boolean, count: number}> {
+      await delay(1500);
+      const subscribedUsers = this.users.filter(u => u.newsletterSubscribed && u.status === UserStatus.ACTIVE);
+      const body = customContent || this.generateNewsletterPreview();
+      console.log(`[NEWSLETTER] Sending to ${subscribedUsers.length} users.\nContent:\n${body}`);
+      return { success: true, count: subscribedUsers.length };
+  }
 
   // --- ANNOUNCEMENTS ---
-  getAnnouncements() { return this.announcements; }
-  addAnnouncement(ann: Announcement) { 
+  async getAnnouncements(): Promise<Announcement[]> { await delay(); return [...this.announcements]; }
+  async addAnnouncement(ann: Announcement): Promise<void> { 
+    await delay();
     if(!ann.id) ann.id = this.generateId();
     this.announcements.unshift(ann); 
     save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
   }
-  updateAnnouncement(id: string, message: string, title: string) {
+  async updateAnnouncement(id: string, message: string, title: string): Promise<void> {
+     await delay();
      const a = this.announcements.find(x => x.id === id);
      if (a) { 
        a.message = message; 
@@ -247,53 +322,60 @@ class MockService {
        save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
      }
   }
-  deleteAnnouncement(id: string) { 
+  async deleteAnnouncement(id: string): Promise<void> { 
+    await delay();
     this.announcements = this.announcements.filter(a => a.id !== id);
     save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
   }
 
   // --- BOOKINGS ---
-  getBookings() { return this.bookings; }
-  addBooking(booking: Booking) { 
+  async getBookings(): Promise<Booking[]> { await delay(); return [...this.bookings]; }
+  async addBooking(booking: Booking): Promise<void> { 
+    await delay();
     if(!booking.id) booking.id = this.generateId();
     this.bookings.push(booking);
     save(STORAGE_KEYS.BOOKINGS, this.bookings); 
   }
-  updateBookingStatus(id: string, status: BookingStatus) {
+  async updateBookingStatus(id: string, status: BookingStatus): Promise<void> {
+    await delay();
     const b = this.bookings.find(x => x.id === id);
     if (b) {
       b.status = status;
       save(STORAGE_KEYS.BOOKINGS, this.bookings);
     }
   }
-  updateBooking(booking: Booking) {
+  async updateBooking(booking: Booking): Promise<void> {
+      await delay();
       const idx = this.bookings.findIndex(b => b.id === booking.id);
       if(idx !== -1) {
           this.bookings[idx] = booking;
           save(STORAGE_KEYS.BOOKINGS, this.bookings);
       }
   }
-  deleteBooking(id: string) {
+  async deleteBooking(id: string): Promise<void> {
+      await delay();
       this.bookings = this.bookings.filter(b => b.id !== id);
       save(STORAGE_KEYS.BOOKINGS, this.bookings);
   }
   
   // --- GENEALOGY ---
-  getTreeMembers() { return this.treeMembers; }
-  addTreeMember(member: TreeMember) { 
+  async getTreeMembers(): Promise<TreeMember[]> { await delay(); return [...this.treeMembers]; }
+  async addTreeMember(member: TreeMember): Promise<void> { 
+    await delay();
     if(!member.id) member.id = this.generateId();
     this.treeMembers.push(member);
     save(STORAGE_KEYS.TREE, this.treeMembers); 
   }
-  updateTreeMember(member: TreeMember) {
+  async updateTreeMember(member: TreeMember): Promise<void> {
+    await delay();
     const idx = this.treeMembers.findIndex(m => m.id === member.id);
     if (idx !== -1) {
       this.treeMembers[idx] = member;
       save(STORAGE_KEYS.TREE, this.treeMembers);
     }
   }
-  deleteTreeMember(id: string) {
-      // Clean up references in other members
+  async deleteTreeMember(id: string): Promise<void> {
+      await delay();
       this.treeMembers = this.treeMembers.filter(m => m.id !== id).map(m => ({
           ...m,
           fatherId: m.fatherId === id ? undefined : m.fatherId,
@@ -303,131 +385,160 @@ class MockService {
       save(STORAGE_KEYS.TREE, this.treeMembers);
   }
   
-  // Helper to build hierarchy for D3 (Read-only view)
-  getHierarchicalTree() {
+  async getHierarchicalTree(): Promise<any> {
+    await delay();
     const root = this.treeMembers.find(m => !m.fatherId && !m.motherId && m.birthDate?.startsWith('1930'));
     const effectiveRoot = root || this.treeMembers.sort((a,b) => (a.birthDate || '9999').localeCompare(b.birthDate || '9999'))[0];
-
     if (!effectiveRoot) return null;
-
     const buildNode = (member: TreeMember): any => {
       const children = this.treeMembers.filter(m => m.fatherId === member.id || m.motherId === member.id);
-      return {
-        ...member,
-        children: children.length > 0 ? children.map(buildNode) : undefined
-      };
+      return { ...member, children: children.length > 0 ? children.map(buildNode) : undefined };
     };
     return buildNode(effectiveRoot);
   }
   
-  getHistoricalEvents() { return this.historicalEvents; }
+  async getHistoricalEvents(): Promise<HistoricalEvent[]> { await delay(); return [...this.historicalEvents]; }
 
   // --- ALBUM ---
-  getFolders() { return this.folders; }
-  
-  addFolder(folder: MediaFolder) { 
+  async getFolders(): Promise<MediaFolder[]> { await delay(); return [...this.folders]; }
+  async addFolder(folder: MediaFolder): Promise<void> { 
+    await delay();
     if(!folder.id) folder.id = this.generateId();
     this.folders.push(folder); 
     save(STORAGE_KEYS.FOLDERS, this.folders);
   }
-
-  updateFolder(folder: MediaFolder) {
+  async updateFolder(folder: MediaFolder): Promise<void> {
+      await delay();
       const idx = this.folders.findIndex(f => f.id === folder.id);
       if(idx !== -1) {
           this.folders[idx] = folder;
           save(STORAGE_KEYS.FOLDERS, this.folders);
       }
   }
-  
-  deleteFolder(id: string) {
+  async deleteFolder(id: string): Promise<void> {
+    await delay();
     this.media = this.media.filter(m => m.folderId !== id);
     this.folders = this.folders.filter(f => f.id !== id);
     save(STORAGE_KEYS.MEDIA, this.media);
     save(STORAGE_KEYS.FOLDERS, this.folders);
   }
 
-  getMedia(folderId?: string) { 
+  async getMedia(folderId?: string): Promise<MediaItem[]> { 
+    await delay();
     if(folderId) return this.media.filter(m => m.folderId === folderId);
     return this.media.filter(m => !m.folderId); 
   }
   
-  getAllMedia() { return this.media; }
+  async getAllMedia(): Promise<MediaItem[]> { await delay(); return [...this.media]; }
   
-  addMedia(item: MediaItem) { 
+  async addMedia(item: MediaItem): Promise<void> { 
+    await delay();
     if(!item.id) item.id = this.generateId();
     this.media.push(item);
     save(STORAGE_KEYS.MEDIA, this.media); 
   }
-  
-  updateMedia(item: MediaItem) {
+  async updateMedia(item: MediaItem): Promise<void> {
+      await delay();
       const idx = this.media.findIndex(m => m.id === item.id);
       if(idx !== -1) {
         this.media[idx] = item;
         save(STORAGE_KEYS.MEDIA, this.media);
       }
   }
-
-  deleteMedia(id: string) { 
+  async deleteMedia(id: string): Promise<void> { 
+    await delay();
     this.media = this.media.filter(m => m.id !== id); 
     save(STORAGE_KEYS.MEDIA, this.media);
   }
 
   // --- LOS VELEZ ---
-  getVelezContent() { return this.velezContent; }
-  updateVelezContent(content: LosVelezContent) { 
+  async getVelezContent(): Promise<LosVelezContent> { await delay(); return {...this.velezContent}; }
+  async updateVelezContent(content: LosVelezContent): Promise<void> { 
+    await delay();
     this.velezContent = content;
     save(STORAGE_KEYS.VELEZ, this.velezContent); 
   }
 
   // --- POSTS ---
-  getPosts(role?: UserRole) { return this.posts; }
-  addPost(post: Post) { 
+  async getPosts(role?: UserRole): Promise<Post[]> { await delay(); return [...this.posts]; }
+  async addPost(post: Post): Promise<void> { 
+    await delay();
     if(!post.id) post.id = this.generateId();
     this.posts.unshift(post);
     save(STORAGE_KEYS.POSTS, this.posts); 
   }
-  updatePost(post: Post) {
+  async updatePost(post: Post): Promise<void> {
+    await delay();
     const idx = this.posts.findIndex(p => p.id === post.id);
     if(idx !== -1) {
       this.posts[idx] = post;
       save(STORAGE_KEYS.POSTS, this.posts);
     }
   }
-  deletePost(id: string) {
+  async deletePost(id: string): Promise<void> {
+    await delay();
     this.posts = this.posts.filter(p => p.id !== id);
     save(STORAGE_KEYS.POSTS, this.posts);
   }
+  async toggleLikePost(postId: string, userId: string): Promise<void> {
+      await delay();
+      const post = this.posts.find(p => p.id === postId);
+      if(post) {
+          if(!post.likes) post.likes = [];
+          if(post.likes.includes(userId)) {
+              post.likes = post.likes.filter(id => id !== userId);
+          } else {
+              post.likes.push(userId);
+          }
+          save(STORAGE_KEYS.POSTS, this.posts);
+      }
+  }
+  async addCommentToPost(postId: string, comment: Comment): Promise<void> {
+      await delay();
+      const post = this.posts.find(p => p.id === postId);
+      if(post) {
+          if(!post.comments) post.comments = [];
+          if(!comment.id) comment.id = this.generateId();
+          post.comments.push(comment);
+          save(STORAGE_KEYS.POSTS, this.posts);
+      }
+  }
 
   // --- GAMES ---
-  getLeaderboard() { return this.leaderboard.sort((a,b) => b.score - a.score); }
-  addScore(result: QuizResult) { 
+  async getLeaderboard(): Promise<QuizResult[]> { await delay(); return this.leaderboard.sort((a,b) => b.score - a.score); }
+  async addScore(result: QuizResult): Promise<void> { 
+    await delay();
     this.leaderboard.push(result);
     save(STORAGE_KEYS.SCORES, this.leaderboard); 
   }
 
   // --- PODCASTS ---
-  getPodcasts() { return this.podcasts.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()); }
-  addPodcast(podcast: Podcast) { 
+  async getPodcasts(): Promise<Podcast[]> { await delay(); return this.podcasts.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()); }
+  async addPodcast(podcast: Podcast): Promise<void> { 
+    await delay();
     if(!podcast.id) podcast.id = this.generateId();
     this.podcasts.push(podcast);
     save(STORAGE_KEYS.PODCASTS, this.podcasts); 
   }
 
   // --- FUNDACION ---
-  getFundacionBlocks() { return this.fundacionBlocks.sort((a,b) => a.order - b.order); }
-  addFundacionBlock(block: FundacionBlock) { 
+  async getFundacionBlocks(): Promise<FundacionBlock[]> { await delay(); return this.fundacionBlocks.sort((a,b) => a.order - b.order); }
+  async addFundacionBlock(block: FundacionBlock): Promise<void> { 
+    await delay();
     if(!block.id) block.id = this.generateId();
     this.fundacionBlocks.push(block);
     save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); 
   }
-  updateFundacionBlock(block: FundacionBlock) {
+  async updateFundacionBlock(block: FundacionBlock): Promise<void> {
+      await delay();
       const idx = this.fundacionBlocks.findIndex(b => b.id === block.id);
       if(idx !== -1) {
         this.fundacionBlocks[idx] = block;
         save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks);
       }
   }
-  deleteFundacionBlock(id: string) { 
+  async deleteFundacionBlock(id: string): Promise<void> { 
+    await delay();
     this.fundacionBlocks = this.fundacionBlocks.filter(b => b.id !== id);
     save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); 
   }

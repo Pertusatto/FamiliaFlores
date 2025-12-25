@@ -17,14 +17,17 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
   const [leaderboard, setLeaderboard] = useState<QuizResult[]>([]);
 
   useEffect(() => {
-    setLeaderboard(mockService.getLeaderboard());
+    mockService.getLeaderboard().then(setLeaderboard);
   }, []);
 
-  const generateQuiz = () => {
+  const generateQuiz = async () => {
     // "AI" Generation from mock data
-    const members = mockService.getTreeMembers();
-    const posts = mockService.getPosts();
-    const media = mockService.getAllMedia().filter(m => m.type === MediaType.PHOTO);
+    const members = await mockService.getTreeMembers();
+    const posts = await mockService.getPosts();
+    const allMedia = await mockService.getAllMedia();
+    const media = allMedia.filter(m => m.type === MediaType.PHOTO);
+    const users = await mockService.getUsers();
+    
     const newQuestions: Question[] = [];
 
     // Helper to shuffle array
@@ -104,7 +107,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
         // Guess author
         q.text = `¿Quién escribió la memoria que empieza con: "${snippet}"?`;
         q.correctAnswer = target.authorName;
-        const otherUsers = mockService.getUsers().filter(u => u.name !== target.authorName).slice(0,3).map(u => u.name);
+        const otherUsers = users.filter(u => u.name !== target.authorName).slice(0,3).map(u => u.name);
         q.options = shuffle([target.authorName, ...otherUsers]);
         
         newQuestions.push(q);
@@ -139,16 +142,17 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
       }
   };
 
-  const finishQuiz = (finalScore: number) => {
+  const finishQuiz = async (finalScore: number) => {
       setShowResult(true);
       setIsPlaying(false);
-      mockService.addScore({
+      await mockService.addScore({
           userId: user.id,
           userName: user.name,
           score: finalScore,
           date: new Date().toISOString()
       });
-      setLeaderboard(mockService.getLeaderboard());
+      const lb = await mockService.getLeaderboard();
+      setLeaderboard(lb);
   };
 
   return (

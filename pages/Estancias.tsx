@@ -36,11 +36,15 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   const [newAnnMessage, setNewAnnMessage] = useState('');
 
   useEffect(() => { 
-      refreshBookings(); 
-      setAnnouncements(mockService.getAnnouncements());
+      refreshData();
   }, []);
 
-  const refreshBookings = () => { setBookings([...mockService.getBookings()]); };
+  const refreshData = async () => {
+      const b = await mockService.getBookings();
+      const a = await mockService.getAnnouncements();
+      setBookings(b);
+      setAnnouncements(a);
+  };
 
   const isAdmin = user.role === UserRole.ADMIN;
   const canBook = user.role !== UserRole.COLABORADOR;
@@ -65,7 +69,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
     else setSelectedRooms([...selectedRooms, room]);
   };
 
-  const handleBookingRequest = (e: React.FormEvent) => {
+  const handleBookingRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!startDate || !endDate || selectedRooms.length === 0) return;
 
@@ -83,11 +87,17 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                 startDate: new Date(startDate).toISOString(),
                 endDate: new Date(endDate).toISOString(),
                 rooms: selectedRooms,
-                // If user updates their own pending request, keep it pending. Admin updates keep status (or set to confirmed if preferred, but usually keep current status unless explicitly changing it).
                 status: existing.status
             };
-            mockService.updateBooking(updatedBooking);
+            await mockService.updateBooking(updatedBooking);
             setFeedback('Reserva actualizada correctamente.');
+            
+            if (adminMode !== 'BLOCK') {
+                await mockService.sendAdminNotification(
+                    `Modificación de Reserva: ${user.name}`,
+                    `El usuario ${user.name} ha modificado su reserva (ID: ${existing.id}). Nuevas fechas: ${startDate} al ${endDate}. Habitaciones: ${selectedRooms.join(', ')}.`
+                );
+            }
         }
         setEditingBookingId(null);
     } else {
@@ -107,11 +117,18 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
           status: status,
           createdAt: new Date().toISOString()
         };
-        mockService.addBooking(newBooking);
+        await mockService.addBooking(newBooking);
         setFeedback(adminMode === 'BLOCK' ? 'Periodo bloqueado correctamente.' : 'Solicitud enviada.');
+
+        if (adminMode !== 'BLOCK') {
+            await mockService.sendAdminNotification(
+                `Nueva Solicitud de Reserva: ${user.name}`,
+                `El usuario ${user.name} ha solicitado una reserva para ${selectedRooms.join(', ')} del ${startDate} al ${endDate}.`
+            );
+        }
     }
 
-    refreshBookings();
+    refreshData();
     setStartDate('');
     setEndDate('');
     setSelectedRooms([]);
@@ -123,15 +140,22 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       setEndDate(booking.endDate.split('T')[0]);
       setSelectedRooms(booking.rooms);
       setFeedback('Editando reserva...');
-      // Ensure we are not in BLOCK mode if editing a normal reservation
       if(booking.status !== BookingStatus.BLOCKED && adminMode === 'BLOCK') setAdminMode(null);
   };
 
-  const handleDeleteBooking = (id: string) => {
+  const handleDeleteBooking = async (id: string) => {
+      const booking = bookings.find(b => b.id === id);
+      
       if(window.confirm("¿Estás seguro de que quieres eliminar esta reserva permanentemente?")) {
-          mockService.deleteBooking(id);
-          refreshBookings();
-          // Reset edit state if we deleted the item being edited
+          if (booking && booking.userId === user.id && user.role !== UserRole.ADMIN) {
+               await mockService.sendAdminNotification(
+                  `Cancelación de Reserva: ${user.name}`,
+                  `El usuario ${user.name} ha cancelado su reserva (ID: ${id}) para las fechas ${booking.startDate.split('T')[0]} - ${booking.endDate.split('T')[0]}.`
+              );
+          }
+
+          await mockService.deleteBooking(id);
+          refreshData();
           if(editingBookingId === id) {
               setEditingBookingId(null);
               setStartDate('');
@@ -141,16 +165,16 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       }
   };
 
-  const updateStatus = (id: string, status: BookingStatus) => {
+  const updateStatus = async (id: string, status: BookingStatus) => {
     if(status === BookingStatus.REJECTED && !window.confirm("¿Seguro que deseas rechazar esta reserva?")) return;
-    mockService.updateBookingStatus(id, status);
-    refreshBookings();
+    await mockService.updateBookingStatus(id, status);
+    refreshData();
   };
 
-  const deleteBlock = (id: string) => {
+  const deleteBlock = async (id: string) => {
      if(window.confirm("¿Desbloquear este periodo?")) {
-        mockService.deleteBooking(id);
-        refreshBookings();
+        await mockService.deleteBooking(id);
+        refreshData();
      }
   }
 
@@ -161,29 +185,29 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
     setEditAnnMessage(ann.message);
   };
 
-  const handleSaveAnn = (id: string) => {
-    mockService.updateAnnouncement(id, editAnnMessage, editAnnTitle);
-    setAnnouncements([...mockService.getAnnouncements()]);
+  const handleSaveAnn = async (id: string) => {
+    await mockService.updateAnnouncement(id, editAnnMessage, editAnnTitle);
+    refreshData();
     setEditingAnnId(null);
   };
 
-  const handleDeleteAnn = (id: string) => {
+  const handleDeleteAnn = async (id: string) => {
     if(window.confirm("¿Eliminar este aviso permanentemente?")) {
-      mockService.deleteAnnouncement(id);
-      setAnnouncements([...mockService.getAnnouncements()]);
+      await mockService.deleteAnnouncement(id);
+      refreshData();
     }
   };
 
-  const handleAddAnn = () => {
+  const handleAddAnn = async () => {
     if (!newAnnTitle || !newAnnMessage) return;
-    mockService.addAnnouncement({
+    await mockService.addAnnouncement({
       id: Date.now().toString(),
       title: newAnnTitle,
       message: newAnnMessage,
       date: new Date().toISOString().split('T')[0],
       type: 'ESTANCIA'
     });
-    setAnnouncements([...mockService.getAnnouncements()]);
+    refreshData();
     setIsAddingAnn(false);
     setNewAnnTitle('');
     setNewAnnMessage('');
@@ -193,8 +217,8 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       .filter(b => {
         if (isAdmin && adminMode === 'BLOCK') return b.status === BookingStatus.BLOCKED;
         if (isAdmin && adminMode === 'APPROVE') return b.status === BookingStatus.PENDING;
-        if (isAdmin) return true; // Show all to admin if no mode
-        return b.userId === user.id; // Show own to user
+        if (isAdmin) return true;
+        return b.userId === user.id;
       })
       .filter(b => {
           const searchLower = searchTerm.toLowerCase();
@@ -244,10 +268,10 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                                 <div className="text-sm font-bold text-zinc-600 font-serif">{room}</div>
                                 {daysInMonth.map(d => {
                                     const booking = getRoomStatusForDay(d, room);
-                                    let bgClass = 'bg-zinc-50 border border-zinc-100'; // Empty
+                                    let bgClass = 'bg-zinc-50 border border-zinc-100'; 
                                     if (booking) {
-                                        if (booking.status === BookingStatus.BLOCKED) bgClass = 'bg-zinc-800 border-zinc-800'; // Blocked (Black/Grey)
-                                        else bgClass = 'bg-rose-300 border-rose-300 shadow-sm'; // Confirmed (Rose)
+                                        if (booking.status === BookingStatus.BLOCKED) bgClass = 'bg-zinc-800 border-zinc-800'; 
+                                        else bgClass = 'bg-rose-300 border-rose-300 shadow-sm';
                                     }
                                     return (
                                         <div 
@@ -455,7 +479,6 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                        <span className={`text-xs font-bold ${b.status === BookingStatus.CONFIRMED ? 'text-rose-500' : b.status === BookingStatus.BLOCKED ? 'text-zinc-500' : 'text-orange-500'}`}>{b.status} {isAdmin && b.userName !== 'ADMINISTRACIÓN' && `• ${b.userName}`}</span>
                      </div>
                      
-                     {/* Action Buttons */}
                      <div className="flex gap-2">
                         {/* Admin Approving */}
                         {isAdmin && adminMode === 'APPROVE' && b.status === BookingStatus.PENDING && (

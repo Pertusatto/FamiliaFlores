@@ -63,15 +63,19 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
   const [savedPodcasts, setSavedPodcasts] = useState<Podcast[]>([]);
 
   useEffect(() => {
-    setSavedPodcasts(mockService.getPodcasts());
+    mockService.getPodcasts().then(setSavedPodcasts);
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const getContext = () => {
-      const tree = mockService.getTreeMembers().map(m => `${m.name} (n. ${m.birthDate || '?'}) - ${m.description || ''}`).join('; ');
-      const posts = mockService.getPosts().map(p => `Post de ${p.authorName}: ${p.title} - ${p.content}`).join('; ');
-      const velez = mockService.getVelezContent().description;
-      return `DATOS FAMILIARES:\nÁrbol: ${tree}\nMemorias: ${posts}\nLugar: ${velez}\n`;
+  const getContext = async () => {
+      const members = await mockService.getTreeMembers();
+      const posts = await mockService.getPosts();
+      const velez = await mockService.getVelezContent();
+      
+      const treeStr = members.map(m => `${m.name} (n. ${m.birthDate || '?'}) - ${m.description || ''}`).join('; ');
+      const postsStr = posts.map(p => `Post de ${p.authorName}: ${p.title} - ${p.content}`).join('; ');
+      const velezStr = velez.description;
+      return `DATOS FAMILIARES:\nÁrbol: ${treeStr}\nMemorias: ${postsStr}\nLugar: ${velezStr}\n`;
   };
 
   const handleSendMessage = async () => {
@@ -84,7 +88,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
 
       try {
           const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || 'TEST_KEY_NO_ENV' });
-          const context = getContext();
+          const context = await getContext();
           const systemPrompt = `
             Eres el "Archivero de la Familia Flores", una entidad atemporal y romántica. 
             No eres un asistente robotico, sino un guardián de recuerdos.
@@ -125,7 +129,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
 
       try {
           const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || 'TEST_KEY_NO_ENV' });
-          const context = getContext();
+          const context = await getContext();
 
           // Step 1: Generate Script
           setPodcastStatus('Conectando con el estudio...');
@@ -216,10 +220,10 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
       }
   };
 
-  const handleSavePodcast = () => {
+  const handleSavePodcast = async () => {
       if(!audioUrl) return;
       const topic = isCustomTopic ? customTopic : podcastTopic;
-      mockService.addPodcast({
+      await mockService.addPodcast({
           id: Date.now().toString(),
           title: `Radio Flores: ${topic.substring(0, 20)}...`,
           topic: topic,
@@ -227,7 +231,8 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
           createdAt: new Date().toISOString(),
           createdBy: user.name
       });
-      setSavedPodcasts(mockService.getPodcasts());
+      const pods = await mockService.getPodcasts();
+      setSavedPodcasts(pods);
       setAudioUrl(null); // Clear current player
       setPodcastStatus('Guardado en el repositorio.');
   };

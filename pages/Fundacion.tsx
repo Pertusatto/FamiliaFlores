@@ -26,13 +26,14 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
     refreshBlocks();
   }, []);
 
-  const refreshBlocks = () => {
-    setBlocks([...mockService.getFundacionBlocks()]);
+  const refreshBlocks = async () => {
+    const blocksData = await mockService.getFundacionBlocks();
+    setBlocks(blocksData);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (window.confirm('¿Estás seguro de que quieres eliminar este bloque?')) {
-      mockService.deleteFundacionBlock(id);
+      await mockService.deleteFundacionBlock(id);
       refreshBlocks();
     }
   };
@@ -46,7 +47,7 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
     setIsAdding(false);
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     if (editingBlockId) {
       const updatedBlock: FundacionBlock = {
         id: editingBlockId,
@@ -56,7 +57,7 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
         imageUrl: formImage,
         files: formFiles
       };
-      mockService.updateFundacionBlock(updatedBlock);
+      await mockService.updateFundacionBlock(updatedBlock);
       setEditingBlockId(null);
       refreshBlocks();
     }
@@ -67,7 +68,7 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
     resetForm();
   };
 
-  const handleAddBlock = () => {
+  const handleAddBlock = async () => {
     if (!formTitle && !formText && !formImage && formFiles.length === 0) return;
 
     const newBlock: FundacionBlock = {
@@ -79,7 +80,7 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
       files: formFiles
     };
 
-    mockService.addFundacionBlock(newBlock);
+    await mockService.addFundacionBlock(newBlock);
     refreshBlocks();
     setIsAdding(false);
     resetForm();

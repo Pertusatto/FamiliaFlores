@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserRole, MediaItem, MediaFolder, MediaType, TreeMember, FolderCategory } from '../types';
 import { mockService } from '../services/mockService';
-import { Folder, Image as ImageIcon, Video, FileText, Music, Plus, ArrowLeft, Trash2, X, Tag, Upload, CheckCircle, Filter, Calendar, Type, LayoutGrid, Edit2, Save, Search, ChevronLeft, ChevronRight, Users } from 'lucide-react';
+import { Folder, Image as ImageIcon, Video, FileText, Music, Plus, ArrowLeft, Trash2, X, Tag, Upload, Calendar, Type, LayoutGrid, Edit2, Save, Search, ChevronLeft, ChevronRight, Users } from 'lucide-react';
 import { RichText } from '../components/RichText';
 
 interface AlbumProps {
@@ -16,11 +16,9 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [viewingItem, setViewingItem] = useState<MediaItem | null>(null);
   
-  // Sorting & Search State
   const [sortBy, setSortBy] = useState<SortOption>('DATE');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Upload/Create State
   const [isUploading, setIsUploading] = useState(false);
   const [newMediaType, setNewMediaType] = useState<MediaType>(MediaType.PHOTO);
   const [newMediaUrl, setNewMediaUrl] = useState('');
@@ -29,11 +27,9 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
   const [taggedMembers, setTaggedMembers] = useState<string[]>([]);
   const [treeMembers, setTreeMembers] = useState<TreeMember[]>([]);
 
-  // Folder Creation & Editing State
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [editingFolder, setEditingFolder] = useState<MediaFolder | null>(null);
   
-  // Folder Form Data
   const [folderFormName, setFolderFormName] = useState('');
   const [folderFormDesc, setFolderFormDesc] = useState('');
   const [folderFormCategory, setFolderFormCategory] = useState<string>(FolderCategory.GENERAL);
@@ -42,17 +38,23 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
   
   const [isCustomCategory, setIsCustomCategory] = useState(false);
 
-  // Edit Media State
   const [editingItem, setEditingItem] = useState<MediaItem | null>(null);
+
+  // Helper state for folder previews (all media flat list)
+  const [allMediaForPreviews, setAllMediaForPreviews] = useState<MediaItem[]>([]);
 
   const isAdmin = user.role === UserRole.ADMIN;
 
   useEffect(() => {
     refreshData();
-    setSearchTerm(''); // Clear search when changing folders
+    setSearchTerm('');
   }, [currentFolder]);
 
-  // Keyboard navigation for lightbox
+  useEffect(() => {
+    // Fetch all media once to generate folder previews efficiently in this mock setup
+    mockService.getAllMedia().then(setAllMediaForPreviews);
+  }, [media]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!viewingItem) return;
@@ -62,15 +64,17 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewingItem, media]); // Re-bind if media changes or viewing item changes
+  }, [viewingItem, media]);
 
-  const refreshData = () => {
-    setFolders(mockService.getFolders());
-    setMedia(mockService.getMedia(currentFolder || undefined));
-    setTreeMembers(mockService.getTreeMembers());
+  const refreshData = async () => {
+    const f = await mockService.getFolders();
+    const m = await mockService.getMedia(currentFolder || undefined);
+    const tm = await mockService.getTreeMembers();
+    
+    setFolders(f);
+    setMedia(m);
+    setTreeMembers(tm);
   };
-
-  // --- Logic Helpers ---
 
   const canManage = (uploaderId?: string) => {
       return isAdmin || (uploaderId === user.id);
@@ -98,7 +102,6 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
       );
   };
 
-  // --- Lightbox Navigation ---
   const handleNext = (e: any) => {
     e.stopPropagation();
     if (!viewingItem) return;
@@ -116,8 +119,6 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
     const prevIndex = (currentIndex - 1 + items.length) % items.length;
     setViewingItem(items[prevIndex]);
   };
-
-  // --- Handlers ---
 
   const openCreateFolderModal = () => {
       setFolderFormName('');
@@ -140,13 +141,12 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
       setIsCustomCategory(!Object.values(FolderCategory).includes(folder.category as any));
   };
 
-  const handleSaveFolder = () => {
+  const handleSaveFolder = async () => {
     if(!folderFormName) return;
     
     const tagsArray = folderFormTags.split(',').map(t => t.trim()).filter(t => t);
 
     if (editingFolder) {
-        // Update
         const updatedFolder: MediaFolder = {
             ...editingFolder,
             name: folderFormName,
@@ -155,11 +155,10 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
             tags: tagsArray,
             taggedMemberIds: folderFormMembers
         };
-        mockService.updateFolder(updatedFolder);
+        await mockService.updateFolder(updatedFolder);
         setEditingFolder(null);
     } else {
-        // Create
-        mockService.addFolder({
+        await mockService.addFolder({
             id: Date.now().toString(),
             name: folderFormName,
             description: folderFormDesc,
@@ -175,17 +174,17 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
     refreshData();
   };
 
-  const handleDeleteFolder = (id: string, e: React.MouseEvent) => {
+  const handleDeleteFolder = async (id: string, e: React.MouseEvent) => {
       e.stopPropagation();
       if(window.confirm("¿Eliminar carpeta y todo su contenido? Esta acción no se puede deshacer.")) {
-          mockService.deleteFolder(id);
+          await mockService.deleteFolder(id);
           refreshData();
       }
   };
 
-  const handleUpload = () => {
+  const handleUpload = async () => {
     if(!newMediaUrl || !newMediaTitle) return;
-    mockService.addMedia({
+    await mockService.addMedia({
       id: Date.now().toString(),
       type: newMediaType,
       url: newMediaUrl,
@@ -201,9 +200,9 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
     resetUploadForm();
   };
 
-  const handleSaveEditMedia = () => {
+  const handleSaveEditMedia = async () => {
       if(!editingItem) return;
-      mockService.updateMedia(editingItem);
+      await mockService.updateMedia(editingItem);
       refreshData();
       setEditingItem(null);
       setViewingItem(null);
@@ -225,10 +224,10 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
     }
   };
 
-  const handleDeleteMedia = (id: string, e?: React.MouseEvent) => {
+  const handleDeleteMedia = async (id: string, e?: React.MouseEvent) => {
     if(e) e.stopPropagation();
     if(window.confirm("¿Borrar este archivo permanentemente?")) {
-      mockService.deleteMedia(id);
+      await mockService.deleteMedia(id);
       setViewingItem(null); 
       setEditingItem(null);
       refreshData();
@@ -244,9 +243,8 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
     }
   };
 
-  const getFolderPreviews = (folderId: string) => {
-      const allMedia = mockService.getAllMedia();
-      return allMedia.filter(m => m.folderId === folderId && m.type === MediaType.PHOTO).slice(0, 4);
+  const getAsyncFolderPreviews = (folderId: string) => {
+      return allMediaForPreviews.filter(m => m.folderId === folderId && m.type === MediaType.PHOTO).slice(0, 4);
   };
 
   const getCurrentFolderDetails = () => folders.find(f => f.id === currentFolder);
@@ -326,7 +324,7 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
       {!currentFolder && (
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
           {getSortedAndFilteredFolders().map(folder => {
-            const previews = getFolderPreviews(folder.id);
+            const previews = getAsyncFolderPreviews(folder.id);
             return (
                 <div key={folder.id} className="group relative">
                     <button 
@@ -446,7 +444,6 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
       {viewingItem && (
         <div className="fixed inset-0 z-50 bg-stone-900/95 backdrop-blur-md flex items-center justify-center p-6" onClick={() => setViewingItem(null)}>
           
-          {/* Previous Button */}
           <button 
             onClick={handlePrev} 
             className="absolute left-4 lg:left-10 text-white/50 hover:text-white p-4 transition-colors z-[60]"
@@ -454,7 +451,6 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
             <ChevronLeft size={48}/>
           </button>
 
-          {/* Next Button */}
           <button 
             onClick={handleNext} 
             className="absolute right-4 lg:right-10 text-white/50 hover:text-white p-4 transition-colors z-[60]"
@@ -464,7 +460,6 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
 
           <div className="max-w-6xl w-full bg-transparent rounded-3xl overflow-hidden flex flex-col items-center" onClick={e => e.stopPropagation()}>
             <div className="w-full flex justify-end mb-4 gap-4">
-               {/* Controls in Lightbox */}
                {canManage(viewingItem.uploaderId) && (
                    <>
                    <button onClick={() => setEditingItem(viewingItem)} className="flex items-center px-4 py-2 bg-white/10 hover:bg-white/20 rounded-full text-white font-bold text-sm transition-colors">
@@ -478,7 +473,6 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
                <button onClick={() => setViewingItem(null)} className="p-3 bg-white/10 hover:bg-white/20 rounded-full text-white transition-colors"><X/></button>
             </div>
             
-            {/* Media Content */}
             <div className="max-h-[60vh] w-full flex justify-center mb-6 relative">
                {viewingItem.type === MediaType.PHOTO && <img src={viewingItem.url} className="max-h-full object-contain rounded-lg shadow-2xl"/>}
                {viewingItem.type === MediaType.VIDEO && <video controls src={viewingItem.url} className="max-h-full w-full rounded-lg"/>}
@@ -491,7 +485,6 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
                )}
             </div>
 
-            {/* Info Box */}
             <div className="bg-white/10 backdrop-blur-md p-8 rounded-[2rem] w-full max-w-3xl border border-white/10 text-center">
                <h3 className="font-serif font-bold text-3xl text-white mb-4">{viewingItem.title}</h3>
                
@@ -509,7 +502,7 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
                    <div className="flex flex-wrap gap-2 justify-center">
                     {viewingItem.taggedMemberIds.map(tid => {
                         const m = treeMembers.find(tm => tm.id === tid);
-                        return m ? <span key={tid} className="px-4 py-1 bg-rose-500/20 rounded-full text-sm font-bold text-rose-100 border border-rose-500/30">{m.name}</span> : null
+                        return m ? <span key={tid} className="px-4 py-1 bg-white/10 text-rose-200 rounded-full text-xs font-bold border border-rose-500/20">{m.name}</span> : null;
                     })}
                    </div>
                 </div>
@@ -519,237 +512,192 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
         </div>
       )}
 
-      {/* Edit Media Modal */}
-      {editingItem && (
-         <div className="fixed inset-0 z-[60] bg-stone-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-             <div className="bg-white rounded-[2.5rem] p-8 max-w-lg w-full shadow-2xl max-h-[90vh] overflow-y-auto">
-                 <h3 className="text-2xl font-serif font-bold text-stone-800 mb-6">Editar Detalles</h3>
-                 <div className="space-y-4">
-                     <div>
-                        <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Título</label>
-                        <input value={editingItem.title} onChange={e => setEditingItem({...editingItem, title: e.target.value})} className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200"/>
-                     </div>
-                     <div>
-                        <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Descripción</label>
-                        <textarea value={editingItem.description || ''} onChange={e => setEditingItem({...editingItem, description: e.target.value})} className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 h-24 resize-none"/>
-                     </div>
-                     
-                     {/* Tagging Section */}
-                     <div>
-                         <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Etiquetar Familiares</label>
-                         <select 
-                            onChange={(e) => {
-                                const val = e.target.value;
-                                const currentTags = editingItem.taggedMemberIds || [];
-                                if (val && !currentTags.includes(val)) {
-                                    setEditingItem({
-                                        ...editingItem,
-                                        taggedMemberIds: [...currentTags, val]
-                                    });
-                                }
-                                e.target.value = "";
-                            }} 
-                            className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 text-sm"
-                         >
-                            <option value="">Seleccionar familiar...</option>
-                            {treeMembers.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                         </select>
-                         <div className="flex flex-wrap gap-2 mt-4">
-                            {(editingItem.taggedMemberIds || []).map(id => (
-                                <span key={id} className="flex items-center text-xs bg-rose-50 text-rose-800 px-3 py-1 rounded-full border border-rose-100 font-bold">
-                                    {treeMembers.find(m => m.id === id)?.name}
-                                    <button 
-                                        onClick={() => setEditingItem({
-                                            ...editingItem,
-                                            taggedMemberIds: (editingItem.taggedMemberIds || []).filter(tid => tid !== id)
-                                        })} 
-                                        className="ml-2 hover:text-red-500"
-                                    >
-                                        <X className="w-3 h-3"/>
-                                    </button>
-                                </span>
-                            ))}
-                         </div>
-                     </div>
+      {/* Create/Edit Folder Modal */}
+      {(isCreatingFolder || editingFolder) && (
+          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-[2.5rem] p-8 max-w-md w-full shadow-2xl">
+                  <div className="flex justify-between items-center mb-6">
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">{editingFolder ? 'Editar Carpeta' : 'Nueva Carpeta'}</h3>
+                      <button onClick={() => { setIsCreatingFolder(false); setEditingFolder(null); }} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X className="w-5 h-5"/></button>
+                  </div>
+                  <div className="space-y-4">
+                      <input 
+                        className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 outline-none font-bold text-stone-800"
+                        placeholder="Nombre de la carpeta"
+                        value={folderFormName}
+                        onChange={e => setFolderFormName(e.target.value)}
+                      />
+                      <textarea 
+                        className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 outline-none resize-none text-sm"
+                        placeholder="Descripción (opcional)"
+                        value={folderFormDesc}
+                        onChange={e => setFolderFormDesc(e.target.value)}
+                        rows={3}
+                      />
+                      
+                      <div>
+                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Categoría</label>
+                          {!isCustomCategory ? (
+                              <select 
+                                value={folderFormCategory} 
+                                onChange={e => setFolderFormCategory(e.target.value)}
+                                className="w-full p-3 bg-stone-50 rounded-xl border-none text-sm text-stone-600 mb-2"
+                              >
+                                  {Object.values(FolderCategory).map(c => <option key={c} value={c}>{c}</option>)}
+                              </select>
+                          ) : (
+                              <input 
+                                value={folderFormCategory} 
+                                onChange={e => setFolderFormCategory(e.target.value)}
+                                className="w-full p-3 bg-stone-50 rounded-xl border-none text-sm text-stone-600 mb-2"
+                                placeholder="Nombre de categoría..."
+                              />
+                          )}
+                          <button onClick={() => setIsCustomCategory(!isCustomCategory)} className="text-xs text-rose-500 hover:underline">
+                              {isCustomCategory ? 'Seleccionar de lista' : 'Crear categoría propia'}
+                          </button>
+                      </div>
 
-                     <div className="flex justify-end gap-3 mt-6">
-                         <button onClick={() => setEditingItem(null)} className="px-6 py-3 text-stone-500 font-bold">Cancelar</button>
-                         <button onClick={handleSaveEditMedia} className="px-8 py-3 bg-stone-800 text-white rounded-full font-bold flex items-center"><Save className="w-4 h-4 mr-2"/> Guardar</button>
-                     </div>
-                 </div>
-             </div>
-         </div>
+                      <input 
+                        className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 outline-none text-sm"
+                        placeholder="Etiquetas (separadas por coma)"
+                        value={folderFormTags}
+                        onChange={e => setFolderFormTags(e.target.value)}
+                      />
+                  </div>
+                  <button 
+                    onClick={handleSaveFolder}
+                    disabled={!folderFormName}
+                    className="w-full mt-6 bg-stone-900 text-white py-4 rounded-2xl font-bold shadow-lg hover:bg-black transition-colors disabled:opacity-50"
+                  >
+                      {editingFolder ? 'Guardar Cambios' : 'Crear Carpeta'}
+                  </button>
+              </div>
+          </div>
       )}
 
       {/* Upload Modal */}
       {isUploading && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-[2.5rem] p-10 max-w-xl w-full shadow-2xl max-h-[90vh] overflow-y-auto">
-            <h3 className="text-3xl font-serif font-bold text-stone-800 mb-8">Subir Archivo</h3>
-            <div className="space-y-6">
-              <div>
-                <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-3">Tipo de Archivo</label>
-                <div className="flex gap-2 p-1 bg-stone-50 rounded-2xl">
-                  {[MediaType.PHOTO, MediaType.VIDEO, MediaType.AUDIO, MediaType.DOCUMENT].map(t => (
-                    <button key={t} onClick={() => { setNewMediaType(t); setNewMediaUrl(''); }} className={`flex-1 py-3 text-xs font-bold rounded-xl transition-all ${newMediaType === t ? 'bg-white text-rose-600 shadow-sm' : 'text-stone-400 hover:text-stone-600'}`}>{t}</button>
-                  ))}
-                </div>
-              </div>
-              
-              <div>
-                 <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-3">Archivo</label>
-                 <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-stone-200 rounded-2xl cursor-pointer hover:bg-stone-50 transition-colors bg-white">
-                    <div className="flex flex-col items-center justify-center pt-5 pb-6">
-                        {newMediaUrl ? (
-                            <>
-                                <CheckCircle className="w-8 h-8 text-emerald-500 mb-2" />
-                                <p className="text-sm font-bold text-emerald-600">Archivo seleccionado</p>
-                            </>
-                        ) : (
-                            <>
-                                <Upload className="w-8 h-8 text-stone-300 mb-2" />
-                                <p className="text-sm font-bold text-stone-500">Click para examinar</p>
-                            </>
-                        )}
-                    </div>
-                    {/* Cloud Readiness: This input accepts files. In a real environment, the onChange handler would initiate a multipart upload. */}
-                    <input 
-                        type="file" 
-                        className="hidden" 
-                        onChange={handleFileSelect}
-                        accept={
-                            newMediaType === MediaType.PHOTO ? "image/*" :
-                            newMediaType === MediaType.VIDEO ? "video/*" :
-                            newMediaType === MediaType.AUDIO ? "audio/*" :
-                            ".pdf,.doc,.docx,.txt"
-                        }
-                    />
-                </label>
-              </div>
+          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-[2.5rem] p-8 max-w-lg w-full shadow-2xl max-h-[90vh] overflow-y-auto">
+                  <div className="flex justify-between items-center mb-6">
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">Subir Recuerdo</h3>
+                      <button onClick={() => setIsUploading(false)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X className="w-5 h-5"/></button>
+                  </div>
 
-              <div>
-                  <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-3">Título</label>
-                  <input value={newMediaTitle} onChange={e => setNewMediaTitle(e.target.value)} placeholder="Ej. Vacaciones 1999" className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200"/>
-              </div>
+                  <div className="space-y-6">
+                      {/* File Select */}
+                      <div className="flex justify-center">
+                          {newMediaUrl ? (
+                              <div className="relative w-full h-48 bg-stone-100 rounded-2xl overflow-hidden flex items-center justify-center border border-stone-200">
+                                  {newMediaType === MediaType.PHOTO && <img src={newMediaUrl} className="h-full object-contain"/>}
+                                  {newMediaType === MediaType.VIDEO && <video src={newMediaUrl} className="h-full object-contain"/>}
+                                  {newMediaType === MediaType.AUDIO && <Music className="w-16 h-16 text-stone-400"/>}
+                                  {newMediaType === MediaType.DOCUMENT && <FileText className="w-16 h-16 text-stone-400"/>}
+                                  <button onClick={() => setNewMediaUrl('')} className="absolute top-2 right-2 bg-white/80 p-2 rounded-full hover:text-red-500"><Trash2 size={16}/></button>
+                              </div>
+                          ) : (
+                              <div className="grid grid-cols-2 gap-4 w-full">
+                                  {[
+                                      { type: MediaType.PHOTO, icon: ImageIcon, label: 'Foto' },
+                                      { type: MediaType.VIDEO, icon: Video, label: 'Video' },
+                                      { type: MediaType.AUDIO, icon: Music, label: 'Audio' },
+                                      { type: MediaType.DOCUMENT, icon: FileText, label: 'PDF' }
+                                  ].map(opt => (
+                                      <label key={opt.type} className="flex flex-col items-center justify-center p-6 bg-stone-50 rounded-2xl border-2 border-dashed border-stone-200 hover:border-rose-300 hover:bg-rose-50 cursor-pointer transition-all group">
+                                          <opt.icon className="w-8 h-8 text-stone-400 group-hover:text-rose-500 mb-2"/>
+                                          <span className="text-sm font-bold text-stone-500 group-hover:text-rose-600">{opt.label}</span>
+                                          <input 
+                                            type="file" 
+                                            className="hidden" 
+                                            accept={opt.type === MediaType.PHOTO ? "image/*" : opt.type === MediaType.VIDEO ? "video/*" : opt.type === MediaType.AUDIO ? "audio/*" : ".pdf"}
+                                            onChange={(e) => { setNewMediaType(opt.type); handleFileSelect(e); }}
+                                          />
+                                      </label>
+                                  ))}
+                              </div>
+                          )}
+                      </div>
 
-              <div>
-                  <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-3">Descripción (Opcional)</label>
-                  <textarea 
-                    value={newMediaDesc} 
-                    onChange={e => setNewMediaDesc(e.target.value)} 
-                    placeholder="Cuéntanos más sobre este documento o foto..." 
-                    className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 h-24 resize-none"
-                  />
+                      <div className="space-y-4">
+                          <input 
+                            className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 outline-none font-bold text-stone-800"
+                            placeholder="Título"
+                            value={newMediaTitle}
+                            onChange={e => setNewMediaTitle(e.target.value)}
+                          />
+                          <textarea 
+                            className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 outline-none resize-none text-sm"
+                            placeholder="Descripción / Historia"
+                            value={newMediaDesc}
+                            onChange={e => setNewMediaDesc(e.target.value)}
+                            rows={3}
+                          />
+                          
+                          {/* Tagging */}
+                          <div>
+                             <div className="flex items-center space-x-2 text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">
+                                 <Users className="w-3 h-3"/>
+                                 <span>Etiquetar Familiares</span>
+                             </div>
+                             <select onChange={(e) => {
+                                if(e.target.value && !taggedMembers.includes(e.target.value)) setTaggedMembers([...taggedMembers, e.target.value])
+                             }} className="w-full p-3 bg-stone-50 rounded-xl border-none text-sm text-stone-600 mb-2">
+                                <option value="">Seleccionar familiar...</option>
+                                {treeMembers.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                             </select>
+                             <div className="flex flex-wrap gap-2">
+                                {taggedMembers.map(id => (
+                                   <span key={id} className="flex items-center text-xs bg-rose-50 text-rose-800 px-3 py-1 rounded-full border border-rose-100 font-bold">
+                                       {treeMembers.find(m => m.id === id)?.name}
+                                       <button onClick={() => setTaggedMembers(taggedMembers.filter(tid => tid !== id))} className="ml-2 hover:text-red-500"><X className="w-3 h-3"/></button>
+                                   </span>
+                                ))}
+                             </div>
+                          </div>
+                      </div>
+
+                      <button 
+                        onClick={handleUpload}
+                        disabled={!newMediaUrl || !newMediaTitle}
+                        className="w-full bg-stone-900 text-white py-4 rounded-2xl font-bold shadow-lg hover:bg-black transition-colors disabled:opacity-50"
+                      >
+                          Subir al Álbum
+                      </button>
+                  </div>
               </div>
-              
-              <div>
-                 <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-3">Etiquetar Familiares (Árbol)</label>
-                 <select onChange={(e) => {
-                   if(e.target.value && !taggedMembers.includes(e.target.value)) setTaggedMembers([...taggedMembers, e.target.value])
-                 }} className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200">
-                   <option value="">Seleccionar familiar...</option>
-                   {treeMembers.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                 </select>
-                 <div className="flex flex-wrap gap-2 mt-4">
-                   {taggedMembers.map(id => (
-                     <span key={id} className="flex items-center text-xs bg-rose-50 text-rose-800 px-3 py-1 rounded-full border border-rose-100 font-bold">
-                       {treeMembers.find(m => m.id === id)?.name}
-                       <button onClick={() => setTaggedMembers(taggedMembers.filter(tid => tid !== id))} className="ml-2 hover:text-red-500"><X className="w-3 h-3"/></button>
-                     </span>
-                   ))}
-                 </div>
-              </div>
-            </div>
-            <div className="flex justify-end gap-4 mt-10">
-              <button onClick={() => setIsUploading(false)} className="px-6 py-3 text-stone-500 font-bold hover:text-stone-800">Cancelar</button>
-              <button onClick={handleUpload} disabled={!newMediaUrl} className="px-8 py-3 bg-stone-800 text-white rounded-full font-bold shadow-lg hover:bg-black transition-colors disabled:opacity-50 disabled:cursor-not-allowed">Guardar</button>
-            </div>
           </div>
-        </div>
       )}
 
-      {/* Create / Edit Folder Modal */}
-      {(isCreatingFolder || editingFolder) && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-           <div className="bg-white rounded-[2rem] p-10 max-w-lg w-full shadow-2xl overflow-y-auto max-h-[90vh]">
-             <h3 className="text-2xl font-serif font-bold text-stone-800 mb-6">{editingFolder ? 'Editar Carpeta' : 'Nueva Carpeta'}</h3>
-             
-             <div className="space-y-4">
-                 <div>
-                    <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Nombre</label>
-                    <input value={folderFormName} onChange={e => setFolderFormName(e.target.value)} placeholder="Ej. Verano 2024" className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200"/>
-                 </div>
-
-                 <div>
-                    <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Descripción</label>
-                    <textarea value={folderFormDesc} onChange={e => setFolderFormDesc(e.target.value)} placeholder="¿Qué contiene esta carpeta?" className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 h-24 resize-none"/>
-                 </div>
-                 
-                 <div>
-                    <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Categoría</label>
-                    {!isCustomCategory ? (
-                        <div className="space-y-2">
-                             <select 
-                                value={folderFormCategory} 
-                                onChange={(e) => setFolderFormCategory(e.target.value)}
-                                className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200"
-                            >
-                                {Object.values(FolderCategory).map(cat => (
-                                    <option key={cat} value={cat}>{cat}</option>
-                                ))}
-                            </select>
-                            {isAdmin && (
-                                <button onClick={() => { setIsCustomCategory(true); setFolderFormCategory(''); }} className="text-xs text-rose-500 font-bold underline">
-                                    + Crear categoría personalizada
-                                </button>
-                            )}
-                        </div>
-                    ) : (
-                        <div className="space-y-2">
-                            <input 
-                                value={folderFormCategory}
-                                onChange={(e) => setFolderFormCategory(e.target.value)}
-                                placeholder="Nombre de categoría..."
-                                className="w-full p-4 bg-stone-50 rounded-2xl border border-rose-200 focus:ring-2 focus:ring-rose-200"
-                                autoFocus
-                            />
-                             <button onClick={() => { setIsCustomCategory(false); setFolderFormCategory(FolderCategory.GENERAL); }} className="text-xs text-stone-500 font-bold underline">
-                                Cancelar y usar lista
-                            </button>
-                        </div>
-                    )}
-                 </div>
-
-                 <div>
-                    <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Etiquetas (Texto)</label>
-                    <input value={folderFormTags} onChange={e => setFolderFormTags(e.target.value)} placeholder="ej. playa, viaje, fiesta (separado por comas)" className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200"/>
-                 </div>
-
-                 <div>
-                    <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Etiquetar Miembros del Árbol</label>
-                    <select onChange={(e) => {
-                       if(e.target.value && !folderFormMembers.includes(e.target.value)) setFolderFormMembers([...folderFormMembers, e.target.value])
-                    }} className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 mb-2">
-                       <option value="">Seleccionar familiar...</option>
-                       {treeMembers.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                    </select>
-                    <div className="flex flex-wrap gap-2">
-                       {folderFormMembers.map(id => (
-                          <span key={id} className="flex items-center text-xs bg-rose-50 text-rose-800 px-3 py-1 rounded-full border border-rose-100 font-bold">
-                             {treeMembers.find(m => m.id === id)?.name}
-                             <button onClick={() => setFolderFormMembers(folderFormMembers.filter(tid => tid !== id))} className="ml-2 hover:text-red-500"><X className="w-3 h-3"/></button>
-                          </span>
-                       ))}
-                    </div>
-                 </div>
-             </div>
-
-             <div className="flex justify-end gap-2 mt-8">
-               <button onClick={() => { setIsCreatingFolder(false); setEditingFolder(null); }} className="px-4 py-2 text-stone-500 font-bold">Cancelar</button>
-               <button onClick={handleSaveFolder} className="px-8 py-3 bg-stone-800 text-white rounded-full font-bold">{editingFolder ? 'Guardar Cambios' : 'Crear'}</button>
-             </div>
-           </div>
-        </div>
+      {/* Edit Item Modal */}
+      {editingItem && (
+          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-[2.5rem] p-8 max-w-md w-full shadow-2xl">
+                  <div className="flex justify-between items-center mb-6">
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">Editar Recuerdo</h3>
+                      <button onClick={() => setEditingItem(null)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X className="w-5 h-5"/></button>
+                  </div>
+                  <div className="space-y-4">
+                      <input 
+                        className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 outline-none font-bold text-stone-800"
+                        value={editingItem.title}
+                        onChange={e => setEditingItem({...editingItem, title: e.target.value})}
+                      />
+                      <textarea 
+                        className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 outline-none resize-none text-sm"
+                        value={editingItem.description || ''}
+                        onChange={e => setEditingItem({...editingItem, description: e.target.value})}
+                        rows={4}
+                      />
+                  </div>
+                  <button 
+                    onClick={handleSaveEditMedia}
+                    className="w-full mt-6 bg-stone-900 text-white py-4 rounded-2xl font-bold shadow-lg hover:bg-black transition-colors"
+                  >
+                      Guardar Cambios
+                  </button>
+              </div>
+          </div>
       )}
     </div>
   );

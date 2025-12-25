@@ -1,17 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { UserRole, UserStatus, User } from '../types';
 import { mockService } from '../services/mockService';
-import { X, UserPlus, KeyRound, Mail, User as UserIcon, CheckCircle, AlertCircle, Edit2, Save } from 'lucide-react';
+import { X, UserPlus, KeyRound, Mail, User as UserIcon, CheckCircle, AlertCircle, Edit2, Save, Loader2 } from 'lucide-react';
 
 interface LoginProps {
-  onLogin: (email: string) => void;
+  onLogin: (user: User) => void;
 }
 
 export const Login: React.FC<LoginProps> = ({ onLogin }) => {
   const [email, setEmail] = useState(''); 
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [logoUrl, setLogoUrl] = useState(mockService.getLogoUrl());
+  const [logoUrl, setLogoUrl] = useState('');
+  const [loading, setLoading] = useState(false);
 
   // Modals State
   const [showRequestModal, setShowRequestModal] = useState(false);
@@ -27,33 +28,51 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
   // Forms State
   const [reqName, setReqName] = useState('');
   const [reqEmail, setReqEmail] = useState('');
+  const [reqPassword, setReqPassword] = useState('');
+  const [reqConfirmPassword, setReqConfirmPassword] = useState('');
   const [forgotEmail, setForgotEmail] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    mockService.getLogoUrl().then(setLogoUrl);
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const user = mockService.login(email);
+    setLoading(true);
+    setError('');
     
-    // For demo purposes, we accept any password if the user exists
-    if (user) {
-      if (user.status === UserStatus.SUSPENDED) {
-          setError('Tu cuenta ha sido suspendida temporalmente. Contacta al administrador.');
-          return;
-      }
-      if (user.status === UserStatus.PENDING) {
-          setError('Tu solicitud está pendiente de aprobación por el administrador.');
-          return;
-      }
-      onLogin(email);
-    } else {
-      setError('Usuario no encontrado. Por favor solicita una cuenta.');
+    try {
+        const user = await mockService.login(email, password);
+        if (user) {
+          if (user.status === UserStatus.SUSPENDED) {
+              setError('Tu cuenta ha sido suspendida temporalmente. Contacta al administrador.');
+              return;
+          }
+          if (user.status === UserStatus.PENDING) {
+              setError('Tu solicitud está pendiente de aprobación por el administrador.');
+              return;
+          }
+          onLogin(user);
+        } else {
+          setError('Credenciales incorrectas o usuario no encontrado.');
+        }
+    } catch (err) {
+        setError('Error de conexión.');
+    } finally {
+        setLoading(false);
     }
   };
 
-  const handleRequestAccount = (e: React.FormEvent) => {
+  const handleRequestAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(!reqName || !reqEmail) return;
+    if(!reqName || !reqEmail || !reqPassword) return;
 
-    const users = mockService.getUsers();
+    if(reqPassword !== reqConfirmPassword) {
+        setModalMessage({ type: 'error', text: 'Las contraseñas no coinciden.' });
+        return;
+    }
+
+    const users = await mockService.getUsers();
     if(users.find(u => u.email === reqEmail)) {
         setModalMessage({ type: 'error', text: 'Este correo electrónico ya está registrado.' });
         return;
@@ -63,24 +82,33 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
         id: Date.now().toString(),
         name: reqName,
         email: reqEmail,
-        role: UserRole.FAMILIA, // Default role, admin can change later
-        status: UserStatus.PENDING, // Changed to Pending
+        password: reqPassword,
+        role: UserRole.FAMILIA,
+        status: UserStatus.PENDING, 
         avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(reqName)}&background=random`
     };
 
-    mockService.addUser(newUser);
+    await mockService.addUser(newUser);
     setModalMessage({ type: 'success', text: '¡Solicitud enviada! El administrador revisará tu petición.' });
+    
+    await mockService.sendAdminNotification(
+        `Nueva Solicitud de Acceso: ${reqName}`,
+        `El usuario ${reqName} (${reqEmail}) ha solicitado acceso al portal.`
+    );
+
     setReqName('');
     setReqEmail('');
+    setReqPassword('');
+    setReqConfirmPassword('');
   };
 
-  const handleForgotPassword = (e: React.FormEvent) => {
+  const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    const user = mockService.getUsers().find(u => u.email === forgotEmail);
+    const users = await mockService.getUsers();
+    const user = users.find(u => u.email === forgotEmail);
     
     if(user && user.status === UserStatus.ACTIVE) {
-        // In a real app, send email. Here we simulate it for the user.
-        setModalMessage({ type: 'success', text: `Hemos enviado un recordatorio a ${forgotEmail}. (Demo: Tu contraseña es 'password123')` });
+        setModalMessage({ type: 'success', text: `Hemos enviado un recordatorio a ${forgotEmail}. (Demo: Tu contraseña es '${user.password}')` });
     } else if (user && (user.status === UserStatus.SUSPENDED || user.status === UserStatus.PENDING)) {
         setModalMessage({ type: 'error', text: 'Esta cuenta no está activa. Contacta con administración.' });
     } else {
@@ -94,6 +122,8 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
       setModalMessage(null);
       setReqName('');
       setReqEmail('');
+      setReqPassword('');
+      setReqConfirmPassword('');
       setForgotEmail('');
   };
 
@@ -117,9 +147,9 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
       }
   };
 
-  const saveLogo = () => {
+  const saveLogo = async () => {
       if(newLogoUrl) {
-          mockService.updateLogoUrl(newLogoUrl);
+          await mockService.updateLogoUrl(newLogoUrl);
           setLogoUrl(newLogoUrl);
           setIsEditingLogo(false);
       }
@@ -130,7 +160,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
       <div className="max-w-md w-full bg-white rounded-[2rem] shadow-xl overflow-hidden border border-stone-100 relative z-10">
         <div className="bg-rose-50 py-12 px-8 text-center border-b border-rose-100 flex flex-col items-center relative group">
           <div className="w-32 h-32 mb-6 rounded-full bg-white p-2 shadow-lg border-4 border-white overflow-hidden flex items-center justify-center relative">
-             <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover rounded-full" />
+             {logoUrl ? <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover rounded-full" /> : <div className="animate-pulse bg-gray-200 w-full h-full rounded-full"></div>}
              <button 
                 onClick={handleLogoEditClick}
                 className="absolute bottom-1 right-1 bg-white shadow-md p-1.5 rounded-full text-stone-400 hover:text-stone-800 opacity-0 group-hover:opacity-100 transition-opacity"
@@ -140,7 +170,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
              </button>
           </div>
           
-          {/* Logo Edit Interface */}
           {showAdminAuth && (
               <div className="absolute inset-0 bg-white/95 backdrop-blur z-20 flex flex-col items-center justify-center p-6 animate-[fadeIn_0.2s_ease-out]">
                   <h4 className="font-bold text-stone-800 mb-2">Acceso Admin</h4>
@@ -186,6 +215,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                </div>
               <input
                 type="password"
+                required
                 className="w-full px-6 py-4 border border-stone-200 rounded-2xl bg-stone-50 focus:ring-2 focus:ring-rose-200 focus:border-rose-300 outline-none transition-all text-stone-700"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -197,9 +227,10 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
 
             <button
               type="submit"
-              className="w-full bg-stone-800 text-white py-4 rounded-2xl font-serif font-bold text-lg hover:bg-stone-900 transition-colors shadow-lg shadow-stone-200"
+              disabled={loading}
+              className="w-full bg-stone-800 text-white py-4 rounded-2xl font-serif font-bold text-lg hover:bg-stone-900 transition-colors shadow-lg shadow-stone-200 flex items-center justify-center"
             >
-              Entrar
+              {loading ? <Loader2 className="animate-spin w-6 h-6"/> : 'Entrar'}
             </button>
           </form>
 
@@ -214,8 +245,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
           </div>
         </div>
       </div>
-
-      {/* --- MODALS --- */}
       
       {/* Request Account Modal */}
       {showRequestModal && (
@@ -233,7 +262,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
 
                   {modalMessage ? (
                       <div className={`p-4 rounded-xl mb-6 text-sm font-bold text-center ${modalMessage.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
-                          {modalMessage.type === 'success' ? <CheckCircle className="w-8 h-8 mx-auto mb-2"/> : <AlertCircle className="w-8 h-8 mx-auto mb-2"/>}
                           {modalMessage.text}
                           {modalMessage.type === 'success' && (
                               <button onClick={closeModal} className="mt-4 block w-full py-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700">Cerrar</button>
@@ -262,6 +290,28 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                                   className="w-full pl-12 pr-4 py-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none text-stone-900 placeholder-stone-400"
                               />
                           </div>
+                          <div className="relative">
+                              <KeyRound className="absolute left-4 top-3.5 w-5 h-5 text-stone-400"/>
+                              <input 
+                                  required
+                                  type="password"
+                                  value={reqPassword}
+                                  onChange={e => setReqPassword(e.target.value)}
+                                  placeholder="Elige una contraseña"
+                                  className="w-full pl-12 pr-4 py-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none text-stone-900 placeholder-stone-400"
+                              />
+                          </div>
+                          <div className="relative">
+                              <KeyRound className="absolute left-4 top-3.5 w-5 h-5 text-stone-400"/>
+                              <input 
+                                  required
+                                  type="password"
+                                  value={reqConfirmPassword}
+                                  onChange={e => setReqConfirmPassword(e.target.value)}
+                                  placeholder="Confirma la contraseña"
+                                  className="w-full pl-12 pr-4 py-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none text-stone-900 placeholder-stone-400"
+                              />
+                          </div>
                           <button type="submit" className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-black transition-colors">
                               Enviar Solicitud
                           </button>
@@ -276,7 +326,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
           <div className="absolute inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
               <div className="bg-white w-full max-w-sm rounded-[2.5rem] p-8 shadow-2xl relative">
                   <button onClick={closeModal} className="absolute top-6 right-6 text-stone-400 hover:text-stone-800"><X size={20}/></button>
-                  
                   <div className="text-center mb-6">
                       <div className="w-16 h-16 bg-stone-100 rounded-full flex items-center justify-center mx-auto mb-4">
                           <KeyRound className="w-8 h-8 text-stone-500"/>
@@ -284,7 +333,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                       <h3 className="text-2xl font-serif font-bold text-stone-800">Recuperar Clave</h3>
                       <p className="text-stone-500 text-sm mt-2">Te enviaremos un recordatorio.</p>
                   </div>
-
                   {modalMessage ? (
                       <div className={`p-4 rounded-xl mb-6 text-sm font-bold text-center ${modalMessage.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
                           {modalMessage.text}

@@ -32,6 +32,8 @@ export interface User {
   role: UserRole;
   status: UserStatus;
   avatar?: string;
+  newsletterSubscribed?: boolean;
+  password?: string; // Added for Auth
 }
 
 export interface Booking {
@@ -112,9 +114,9 @@ export interface MediaFolder {
   id: string;
   name: string;
   category: string; 
-  description?: string; // Added
-  tags?: string[]; // Added
-  taggedMemberIds?: string[]; // Added
+  description?: string; 
+  tags?: string[]; 
+  taggedMemberIds?: string[]; 
   createdAt: string;
   uploaderId: string; 
   parentId?: string; 
@@ -135,6 +137,14 @@ export interface LosVelezContent {
   highlights: { title: string; desc: string }[];
 }
 
+export interface Comment {
+  id: string;
+  userId: string;
+  userName: string;
+  content: string;
+  createdAt: string;
+}
+
 export interface Post {
   id: string;
   userId: string;
@@ -147,6 +157,8 @@ export interface Post {
   mediaType?: MediaType;
   date: string;
   isPublic: boolean;
+  likes?: string[]; // Array of User IDs
+  comments?: Comment[]; // Array of comments
 }
 
 // Games

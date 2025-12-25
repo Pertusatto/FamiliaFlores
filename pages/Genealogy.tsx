@@ -17,6 +17,10 @@ export const Genealogy: React.FC = () => {
   const [editForm, setEditForm] = useState<Partial<TreeMember>>({});
   const [previewMedia, setPreviewMedia] = useState<MediaItem | null>(null);
   const [zoomTransform, setZoomTransform] = useState<d3.ZoomTransform>(d3.zoomIdentity.translate(60, 40).scale(1));
+  
+  // Data State for details
+  const [allMedia, setAllMedia] = useState<MediaItem[]>([]);
+  const [allPosts, setAllPosts] = useState<Post[]>([]);
 
   // -- Member Detail View State --
   const [activeTab, setActiveTab] = useState<'PROFILE' | 'GALLERY'>('PROFILE');
@@ -36,9 +40,16 @@ export const Genealogy: React.FC = () => {
     refreshData();
   }, []);
 
-  const refreshData = () => {
-    setMembers([...mockService.getTreeMembers()]);
-    setHistoricalEvents(mockService.getHistoricalEvents());
+  const refreshData = async () => {
+    const mems = await mockService.getTreeMembers();
+    const history = await mockService.getHistoricalEvents();
+    const media = await mockService.getAllMedia();
+    const posts = await mockService.getPosts();
+
+    setMembers(mems);
+    setHistoricalEvents(history);
+    setAllMedia(media);
+    setAllPosts(posts);
   };
 
   useEffect(() => {
@@ -57,9 +68,12 @@ export const Genealogy: React.FC = () => {
   [selectedMemberId, members]);
 
   // --- D3 DRAWING LOGIC (Tree View) ---
-  const drawTree = () => {
+  const drawTree = async () => {
     if (!svgRef.current || !wrapperRef.current) return;
     
+    // Fetch hierarchical tree
+    const rootData = await mockService.getHierarchicalTree();
+
     const svg = d3.select(svgRef.current);
     svg.selectAll("*").remove(); 
 
@@ -83,8 +97,6 @@ export const Genealogy: React.FC = () => {
         .attr("r", 28)
         .attr("cx", 0)
         .attr("cy", 0);
-
-    const rootData = mockService.getHierarchicalTree();
     
     // Set to track members already rendered in the tree
     const renderedIds = new Set<string>();
@@ -170,7 +182,6 @@ export const Genealogy: React.FC = () => {
         // Create a wrapper object structure compatible with renderNode
         orphanNodes.each(function(d: any) {
              const selection = d3.select(this);
-             const wrapper = { data: d }; // Mimic hierarchy structure
              
              // Reuse the pill style logic but apply directly
               selection.append("rect")
@@ -336,7 +347,7 @@ export const Genealogy: React.FC = () => {
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!editForm.name) return; // Allow save without ID initially, service handles it if new
     
     // Check if we need to update related members (bi-directional linking)
@@ -344,29 +355,27 @@ export const Genealogy: React.FC = () => {
     const exists = members.find(m => m.id === editForm.id);
 
     if (exists) {
-        mockService.updateTreeMember(newMember);
+        await mockService.updateTreeMember(newMember);
     } else {
-        mockService.addTreeMember(newMember);
+        await mockService.addTreeMember(newMember);
         // Bi-directional link handling for new members created via context
         if (newMember.spouseId) {
             const spouse = members.find(m => m.id === newMember.spouseId);
-            if(spouse) mockService.updateTreeMember({...spouse, spouseId: newMember.id});
+            if(spouse) await mockService.updateTreeMember({...spouse, spouseId: newMember.id});
         }
     }
     
-    refreshData();
+    await refreshData();
     // After save, the member should be in the list. Select it.
-    // If it was a new member, mockService assigns an ID if not present, but here we used temp ID.
-    // In a real app, we'd wait for the ID from server.
     setSelectedMemberId(newMember.id);
     setIsEditing(false);
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
       if(!editForm.id) return;
       if(window.confirm("¿Estás seguro de que quieres eliminar a este miembro del árbol? Esto eliminará sus conexiones.")) {
-          mockService.deleteTreeMember(editForm.id);
-          refreshData();
+          await mockService.deleteTreeMember(editForm.id);
+          await refreshData();
           setSelectedMemberId(null);
           setIsEditing(false);
       }
@@ -389,19 +398,11 @@ export const Genealogy: React.FC = () => {
   };
 
   const getTaggedMedia = (memberId: string) => {
-    return mockService.getAllMedia().filter(m => m.taggedMemberIds?.includes(memberId));
+    return allMedia.filter(m => m.taggedMemberIds?.includes(memberId));
   };
   
   const getTaggedPosts = (memberId: string) => {
-      return mockService.getPosts().filter(p => p.taggedMemberIds?.includes(memberId));
-  };
-
-  const calculateAge = (member: TreeMember) => {
-      if (!member.birthDate) return 'Desconocida';
-      const birth = new Date(member.birthDate);
-      const end = member.deathDate ? new Date(member.deathDate) : new Date();
-      const age = end.getFullYear() - birth.getFullYear();
-      return age + (member.deathDate ? ' años (fallecido)' : ' años');
+      return allPosts.filter(p => p.taggedMemberIds?.includes(memberId));
   };
 
   const zoomIn = () => { if(svgRef.current) d3.select(svgRef.current).transition().call(d3.zoom().scaleBy as any, 1.2); };
@@ -473,7 +474,6 @@ export const Genealogy: React.FC = () => {
        {/* --- TIMELINE VIEW --- */}
        {viewMode === 'TIMELINE' && (
            <div className="flex-1 overflow-y-auto p-12 pt-24 flex gap-8 justify-center">
-               {/* ... (Timeline content remains same) ... */}
                {/* Timeline Column */}
                <div className="flex-1 max-w-4xl">
                    <div className="bg-white rounded-[2.5rem] p-8 shadow-sm border border-zinc-100 mb-6">
@@ -614,7 +614,6 @@ export const Genealogy: React.FC = () => {
                    {isEditing ? (
                        <div className="p-8 space-y-6">
                             <h3 className="text-2xl font-serif font-bold text-zinc-800">{editForm.id && members.find(m=>m.id===editForm.id) ? 'Editar Miembro' : 'Nuevo Miembro'}</h3>
-                            {/* ... (Existing edit form fields remain same) ... */}
                             {/* Avatar Upload */}
                             <div className="flex items-center space-x-6">
                                 <div className="w-24 h-24 rounded-full bg-zinc-100 flex items-center justify-center overflow-hidden border-4 border-zinc-50 shadow-inner">
@@ -695,7 +694,6 @@ export const Genealogy: React.FC = () => {
                        
                        return (
                            <div>
-                               {/* ... (Existing view mode code) ... */}
                                {/* Hero Image / Avatar */}
                                <div className="relative h-64 bg-zinc-900 flex items-center justify-center overflow-hidden">
                                    {selectedMember.photoUrl ? (
