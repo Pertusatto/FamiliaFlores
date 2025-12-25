@@ -1,8 +1,12 @@
-import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail } from '../types';
+import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail, RoomMedia } from '../types';
+import { db, storage } from '../firebase';
+import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, getDoc } from 'firebase/firestore';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 
 // --- INITIAL CONSTANTS (Fallback Data) ---
 const DEFAULT_LOGO = "https://img.freepik.com/premium-vector/pink-tower-building-watercolor-sketch_1165330-176.jpg?w=360";
 
+// --- MOCK DATA ---
 const MOCK_USERS: User[] = [
   { id: '1', name: 'Admin Flores', email: 'admin@flores.com', role: UserRole.ADMIN, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/200', newsletterSubscribed: true, password: 'admin' },
   { id: '2', name: 'Carlos Flores', email: 'carlos@flores.com', role: UserRole.FAMILIA, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/201', newsletterSubscribed: true, password: 'password' },
@@ -25,9 +29,29 @@ const MOCK_BOOKINGS: Booking[] = [
 ];
 
 const MOCK_ROOM_DETAILS: RoomDetail[] = [
-    { id: RoomType.PLAZA, description: 'Habitación principal con vistas a la plaza del pueblo. Cama de matrimonio y baño privado.' },
-    { id: RoomType.IGLESIA, description: 'Habitación doble tranquila, orientada hacia la iglesia antigua. Ideal para niños.' },
-    { id: RoomType.CASTILLO, description: 'Suite superior en la torre, con vistas panorámicas al Castillo de los Fajardo.' }
+    { 
+        id: RoomType.PLAZA, 
+        description: 'Habitación principal con vistas a la plaza del pueblo. Cama de matrimonio y baño privado.',
+        media: [
+            { type: MediaType.PHOTO, url: 'https://picsum.photos/id/10/800/600' },
+            { type: MediaType.PHOTO, url: 'https://picsum.photos/id/11/800/600' }
+        ]
+    },
+    { 
+        id: RoomType.IGLESIA, 
+        description: 'Habitación doble tranquila, orientada hacia la iglesia antigua. Ideal para niños.',
+        media: [
+            { type: MediaType.PHOTO, url: 'https://picsum.photos/id/12/800/600' }
+        ]
+    },
+    { 
+        id: RoomType.CASTILLO, 
+        description: 'Suite superior en la torre, con vistas panorámicas al Castillo de los Fajardo.',
+        media: [
+            { type: MediaType.PHOTO, url: 'https://picsum.photos/id/13/800/600' },
+            { type: MediaType.VIDEO, url: 'https://www.w3schools.com/html/mov_bbb.mp4' }
+        ]
+    }
 ];
 
 const MOCK_TREE_MEMBERS: TreeMember[] = [
@@ -141,19 +165,71 @@ const STORAGE_KEYS = {
   MESSAGES: 'ff_messages'
 };
 
-const load = <T>(key: string, defaultData: T): T => {
-  const stored = localStorage.getItem(key);
-  return stored ? JSON.parse(stored) : defaultData;
-};
+// --- DATA SERVICE INTERFACE ---
+interface IDataService {
+    uploadFile(file: File): Promise<string>;
+    getLogoUrl(): Promise<string>;
+    updateLogoUrl(url: string): Promise<void>;
+    login(email: string, password?: string): Promise<User | undefined>;
+    getUsers(): Promise<User[]>;
+    addUser(user: User): Promise<void>;
+    deleteUser(id: string): Promise<void>;
+    updateUserStatus(id: string, status: UserStatus): Promise<void>;
+    updateUserRole(id: string, role: UserRole): Promise<void>;
+    updateUserAvatar(id: string, avatar: string): Promise<void>;
+    toggleNewsletterSubscription(id: string): Promise<void>;
+    sendContactEmail(fromUserId: string, subject: string, message: string): Promise<boolean>;
+    getAdminMessages(): Promise<ContactMessage[]>;
+    deleteAdminMessage(id: string): Promise<void>;
+    sendAdminNotification(subject: string, message: string): Promise<void>;
+    generateNewsletterPreview(): string;
+    sendMonthlyNewsletter(customContent?: string): Promise<{success: boolean, count: number}>;
+    getAnnouncements(): Promise<Announcement[]>;
+    addAnnouncement(ann: Announcement): Promise<void>;
+    updateAnnouncement(id: string, message: string, title: string): Promise<void>;
+    deleteAnnouncement(id: string): Promise<void>;
+    getBookings(): Promise<Booking[]>;
+    addBooking(booking: Booking): Promise<void>;
+    updateBookingStatus(id: string, status: BookingStatus): Promise<void>;
+    updateBooking(booking: Booking): Promise<void>;
+    deleteBooking(id: string): Promise<void>;
+    getRoomDetails(): Promise<RoomDetail[]>;
+    updateRoomDetails(details: RoomDetail): Promise<void>;
+    getTreeMembers(): Promise<TreeMember[]>;
+    addTreeMember(member: TreeMember): Promise<void>;
+    updateTreeMember(member: TreeMember): Promise<void>;
+    deleteTreeMember(id: string): Promise<void>;
+    getHierarchicalTree(): Promise<any>;
+    getHistoricalEvents(): Promise<HistoricalEvent[]>;
+    getFolders(): Promise<MediaFolder[]>;
+    addFolder(folder: MediaFolder): Promise<void>;
+    updateFolder(folder: MediaFolder): Promise<void>;
+    deleteFolder(id: string): Promise<void>;
+    getMedia(folderId?: string): Promise<MediaItem[]>;
+    getAllMedia(): Promise<MediaItem[]>;
+    addMedia(item: MediaItem): Promise<void>;
+    updateMedia(item: MediaItem): Promise<void>;
+    deleteMedia(id: string): Promise<void>;
+    getVelezContent(): Promise<LosVelezContent>;
+    updateVelezContent(content: LosVelezContent): Promise<void>;
+    getPosts(role?: UserRole): Promise<Post[]>;
+    addPost(post: Post): Promise<void>;
+    updatePost(post: Post): Promise<void>;
+    deletePost(id: string): Promise<void>;
+    toggleLikePost(postId: string, userId: string): Promise<void>;
+    addCommentToPost(postId: string, comment: Comment): Promise<void>;
+    getLeaderboard(): Promise<QuizResult[]>;
+    addScore(result: QuizResult): Promise<void>;
+    getPodcasts(): Promise<Podcast[]>;
+    addPodcast(podcast: Podcast): Promise<void>;
+    getFundacionBlocks(): Promise<FundacionBlock[]>;
+    addFundacionBlock(block: FundacionBlock): Promise<void>;
+    updateFundacionBlock(block: FundacionBlock): Promise<void>;
+    deleteFundacionBlock(id: string): Promise<void>;
+}
 
-const save = (key: string, data: any) => {
-  localStorage.setItem(key, JSON.stringify(data));
-};
-
-// Helper for simulating async latency
-const delay = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
-
-class MockService {
+// --- LOCAL STORAGE IMPLEMENTATION ---
+class LocalService implements IDataService {
   private logoUrl: string;
   private users: User[];
   private bookings: Booking[];
@@ -171,42 +247,48 @@ class MockService {
   private messages: ContactMessage[];
 
   constructor() {
-    this.logoUrl = load(STORAGE_KEYS.LOGO, DEFAULT_LOGO);
-    this.users = load(STORAGE_KEYS.USERS, MOCK_USERS);
-    this.bookings = load(STORAGE_KEYS.BOOKINGS, MOCK_BOOKINGS);
-    this.roomDetails = load(STORAGE_KEYS.ROOM_DETAILS, MOCK_ROOM_DETAILS);
-    this.treeMembers = load(STORAGE_KEYS.TREE, MOCK_TREE_MEMBERS);
-    this.announcements = load(STORAGE_KEYS.ANNOUNCEMENTS, MOCK_ANNOUNCEMENTS);
-    this.folders = load(STORAGE_KEYS.FOLDERS, MOCK_FOLDERS);
-    this.media = load(STORAGE_KEYS.MEDIA, MOCK_MEDIA);
-    this.velezContent = load(STORAGE_KEYS.VELEZ, INITIAL_VELEZ_CONTENT);
-    this.posts = load(STORAGE_KEYS.POSTS, MOCK_POSTS);
-    this.leaderboard = load(STORAGE_KEYS.SCORES, MOCK_LEADERBOARD);
-    this.podcasts = load(STORAGE_KEYS.PODCASTS, []);
-    this.fundacionBlocks = load(STORAGE_KEYS.FUNDACION, MOCK_FUNDACION_BLOCKS);
+    this.logoUrl = this.load(STORAGE_KEYS.LOGO, DEFAULT_LOGO);
+    this.users = this.load(STORAGE_KEYS.USERS, MOCK_USERS);
+    this.bookings = this.load(STORAGE_KEYS.BOOKINGS, MOCK_BOOKINGS);
+    this.roomDetails = this.load(STORAGE_KEYS.ROOM_DETAILS, MOCK_ROOM_DETAILS);
+    this.treeMembers = this.load(STORAGE_KEYS.TREE, MOCK_TREE_MEMBERS);
+    this.announcements = this.load(STORAGE_KEYS.ANNOUNCEMENTS, MOCK_ANNOUNCEMENTS);
+    this.folders = this.load(STORAGE_KEYS.FOLDERS, MOCK_FOLDERS);
+    this.media = this.load(STORAGE_KEYS.MEDIA, MOCK_MEDIA);
+    this.velezContent = this.load(STORAGE_KEYS.VELEZ, INITIAL_VELEZ_CONTENT);
+    this.posts = this.load(STORAGE_KEYS.POSTS, MOCK_POSTS);
+    this.leaderboard = this.load(STORAGE_KEYS.SCORES, MOCK_LEADERBOARD);
+    this.podcasts = this.load(STORAGE_KEYS.PODCASTS, []);
+    this.fundacionBlocks = this.load(STORAGE_KEYS.FUNDACION, MOCK_FUNDACION_BLOCKS);
     this.historicalEvents = MOCK_HISTORY;
-    this.messages = load(STORAGE_KEYS.MESSAGES, MOCK_MESSAGES);
+    this.messages = this.load(STORAGE_KEYS.MESSAGES, MOCK_MESSAGES);
 
-    // --- ENFORCE ADMIN EXISTENCE & CREDENTIALS (SELF-HEALING) ---
+    // Self-healing Admin
     const adminEmail = 'admin@flores.com';
     const adminPassword = 'admin';
     const adminIndex = this.users.findIndex(u => u.email.toLowerCase() === adminEmail);
-    
     if (adminIndex === -1) {
-        const newAdmin: User = { id: '1', name: 'Admin Flores', email: adminEmail, role: UserRole.ADMIN, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/200', newsletterSubscribed: true, password: adminPassword };
-        this.users.unshift(newAdmin);
+        this.users.unshift({ id: '1', name: 'Admin Flores', email: adminEmail, role: UserRole.ADMIN, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/200', newsletterSubscribed: true, password: adminPassword });
     } else {
         this.users[adminIndex] = { ...this.users[adminIndex], password: adminPassword, role: UserRole.ADMIN, status: UserStatus.ACTIVE };
     }
-    save(STORAGE_KEYS.USERS, this.users);
-  }
-  
-  private generateId(): string {
-      return Date.now().toString(36) + Math.random().toString(36).substr(2);
+    this.save(STORAGE_KEYS.USERS, this.users);
   }
 
+  private load<T>(key: string, defaultData: T): T {
+    const stored = localStorage.getItem(key);
+    return stored ? JSON.parse(stored) : defaultData;
+  }
+
+  private save(key: string, data: any) {
+    localStorage.setItem(key, JSON.stringify(data));
+  }
+  
+  private delay(ms = 100) { return new Promise(resolve => setTimeout(resolve, ms)); }
+  private generateId(): string { return Date.now().toString(36) + Math.random().toString(36).substr(2); }
+
   async uploadFile(file: File): Promise<string> {
-      await delay(500); // Simulate upload latency
+      await this.delay(500); 
       return new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result as string);
@@ -215,232 +297,67 @@ class MockService {
       });
   }
 
-  // --- APP SETTINGS ---
-  async getLogoUrl(): Promise<string> { await delay(); return this.logoUrl; }
-  async updateLogoUrl(url: string): Promise<void> { 
-    await delay();
-    this.logoUrl = url;
-    save(STORAGE_KEYS.LOGO, this.logoUrl);
-  }
-
-  // --- AUTH & USER ---
-  async login(email: string, password?: string): Promise<User | undefined> {
-      await delay(300); // Simulate network
-      const normalizedEmail = email.toLowerCase().trim();
-      const user = this.users.find(u => u.email.toLowerCase() === normalizedEmail);
-      if (user && password && user.password === password) {
-          return user;
-      }
+  async getLogoUrl() { await this.delay(); return this.logoUrl; }
+  async updateLogoUrl(url: string) { await this.delay(); this.logoUrl = url; this.save(STORAGE_KEYS.LOGO, this.logoUrl); }
+  
+  async login(email: string, password?: string) {
+      await this.delay(300);
+      const user = this.users.find(u => u.email.toLowerCase() === email.toLowerCase().trim());
+      if (user && password && user.password === password) return user;
       return undefined; 
   }
 
-  async getUsers(): Promise<User[]> { await delay(); return [...this.users]; }
-  
-  async addUser(user: User): Promise<void> { 
-    await delay();
-    if(!user.id) user.id = this.generateId();
-    this.users.push(user); 
-    save(STORAGE_KEYS.USERS, this.users);
-  }
+  async getUsers() { await this.delay(); return [...this.users]; }
+  async addUser(user: User) { await this.delay(); if(!user.id) user.id = this.generateId(); this.users.push(user); this.save(STORAGE_KEYS.USERS, this.users); }
+  async deleteUser(id: string) { await this.delay(); this.users = this.users.filter(u => u.id !== id); this.save(STORAGE_KEYS.USERS, this.users); }
+  async updateUserStatus(id: string, status: UserStatus) { await this.delay(); const u = this.users.find(x => x.id === id); if(u) { u.status = status; this.save(STORAGE_KEYS.USERS, this.users); } }
+  async updateUserRole(id: string, role: UserRole) { await this.delay(); const u = this.users.find(x => x.id === id); if(u) { u.role = role; this.save(STORAGE_KEYS.USERS, this.users); } }
+  async updateUserAvatar(id: string, avatar: string) { await this.delay(); const u = this.users.find(x => x.id === id); if(u) { u.avatar = avatar; this.save(STORAGE_KEYS.USERS, this.users); } }
+  async toggleNewsletterSubscription(id: string) { await this.delay(); const u = this.users.find(x => x.id === id); if(u) { u.newsletterSubscribed = !u.newsletterSubscribed; this.save(STORAGE_KEYS.USERS, this.users); } }
 
-  async deleteUser(id: string): Promise<void> { 
-    await delay();
-    this.users = this.users.filter(u => u.id !== id);
-    save(STORAGE_KEYS.USERS, this.users);
-  }
-  async updateUserStatus(id: string, status: UserStatus): Promise<void> {
-    await delay();
-    const user = this.users.find(u => u.id === id);
-    if (user) {
-        user.status = status;
-        save(STORAGE_KEYS.USERS, this.users);
-    }
-  }
-  async updateUserRole(id: string, role: UserRole): Promise<void> {
-      await delay();
-      const user = this.users.find(u => u.id === id);
-      if (user) {
-          user.role = role;
-          save(STORAGE_KEYS.USERS, this.users);
-      }
-  }
-  async updateUserAvatar(id: string, avatar: string): Promise<void> {
-      await delay();
-      const user = this.users.find(u => u.id === id);
-      if (user) {
-          user.avatar = avatar;
-          save(STORAGE_KEYS.USERS, this.users);
-      }
-  }
-  async toggleNewsletterSubscription(id: string): Promise<void> {
-      await delay();
-      const user = this.users.find(u => u.id === id);
-      if (user) {
-          user.newsletterSubscribed = !user.newsletterSubscribed;
-          save(STORAGE_KEYS.USERS, this.users);
-      }
-  }
-
-  async sendContactEmail(fromUserId: string, subject: string, message: string): Promise<boolean> {
-      await delay(800);
+  async sendContactEmail(fromUserId: string, subject: string, message: string) {
+      await this.delay(800);
       const user = this.users.find(u => u.id === fromUserId);
       if (user) {
-          const newMsg: ContactMessage = {
-              id: this.generateId(),
-              fromUserId: user.id,
-              fromUserName: user.name,
-              fromUserEmail: user.email,
-              subject: subject,
-              message: message,
-              date: new Date().toISOString(),
-              read: false
-          };
-          this.messages.unshift(newMsg);
-          save(STORAGE_KEYS.MESSAGES, this.messages);
+          this.messages.unshift({ id: this.generateId(), fromUserId: user.id, fromUserName: user.name, fromUserEmail: user.email, subject, message, date: new Date().toISOString(), read: false });
+          this.save(STORAGE_KEYS.MESSAGES, this.messages);
       }
       return true;
   }
+  async getAdminMessages() { await this.delay(); return [...this.messages]; }
+  async deleteAdminMessage(id: string) { await this.delay(); this.messages = this.messages.filter(m => m.id !== id); this.save(STORAGE_KEYS.MESSAGES, this.messages); }
+  async sendAdminNotification(subject: string, message: string) { await this.delay(500); console.log(`[ADMIN NOTIFICATION] ${subject}: ${message}`); }
 
-  async getAdminMessages(): Promise<ContactMessage[]> {
-      await delay();
-      return [...this.messages];
-  }
-
-  async deleteAdminMessage(id: string): Promise<void> {
-      await delay();
-      this.messages = this.messages.filter(m => m.id !== id);
-      save(STORAGE_KEYS.MESSAGES, this.messages);
-  }
-
-  async sendAdminNotification(subject: string, message: string): Promise<void> {
-      await delay(500);
-      const admins = this.users.filter(u => u.role === UserRole.ADMIN);
-      console.log(`[ADMIN NOTIFICATION] To ${admins.length} admins | Subject: ${subject} | Body: ${message}`);
-  }
-
-  generateNewsletterPreview(): string {
-      // Keep sync as it uses internal state
+  generateNewsletterPreview() {
       const recentPosts = this.posts.slice(0, 3);
-      const recentMedia = this.media.slice(0, 3);
-      const recentTree = this.treeMembers.slice(-3);
-
       let content = "ESTE MES EN LA FAMILIA FLORES:\n\n";
       content += "📖 MEMORIAS RECIENTES:\n";
       recentPosts.length > 0 ? recentPosts.forEach(p => content += `- "${p.title}" por ${p.authorName}\n`) : content += "(Sin nuevas memorias)\n";
-      
-      content += "\n🌳 ACTUALIZACIONES DEL ÁRBOL:\n";
-      recentTree.length > 0 ? recentTree.forEach(m => content += `- Se añadió/editó a: ${m.name}\n`) : content += "(Sin cambios en el árbol)\n";
-
-      content += "\n📸 NUEVO EN EL ÁLBUM:\n";
-      recentMedia.length > 0 ? recentMedia.forEach(m => content += `- ${m.title} (${m.type})\n`) : content += "(Sin fotos nuevas)\n";
-
-      content += "\n---\nEste es un boletín automático. Visita el portal para ver más.";
+      content += "\n---\nEste es un boletín automático.";
       return content;
   }
+  async sendMonthlyNewsletter(customContent?: string) { await this.delay(1500); return { success: true, count: this.users.filter(u => u.newsletterSubscribed).length }; }
 
-  async sendMonthlyNewsletter(customContent?: string): Promise<{success: boolean, count: number}> {
-      await delay(1500);
-      const subscribedUsers = this.users.filter(u => u.newsletterSubscribed && u.status === UserStatus.ACTIVE);
-      const body = customContent || this.generateNewsletterPreview();
-      console.log(`[NEWSLETTER] Sending to ${subscribedUsers.length} users.\nContent:\n${body}`);
-      return { success: true, count: subscribedUsers.length };
-  }
+  async getAnnouncements() { await this.delay(); return [...this.announcements]; }
+  async addAnnouncement(ann: Announcement) { await this.delay(); if(!ann.id) ann.id = this.generateId(); this.announcements.unshift(ann); this.save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements); }
+  async updateAnnouncement(id: string, message: string, title: string) { await this.delay(); const a = this.announcements.find(x => x.id === id); if(a) { a.message = message; a.title = title; this.save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements); } }
+  async deleteAnnouncement(id: string) { await this.delay(); this.announcements = this.announcements.filter(a => a.id !== id); this.save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements); }
 
-  // --- ANNOUNCEMENTS ---
-  async getAnnouncements(): Promise<Announcement[]> { await delay(); return [...this.announcements]; }
-  async addAnnouncement(ann: Announcement): Promise<void> { 
-    await delay();
-    if(!ann.id) ann.id = this.generateId();
-    this.announcements.unshift(ann); 
-    save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
-  }
-  async updateAnnouncement(id: string, message: string, title: string): Promise<void> {
-     await delay();
-     const a = this.announcements.find(x => x.id === id);
-     if (a) { 
-       a.message = message; 
-       a.title = title;
-       save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
-     }
-  }
-  async deleteAnnouncement(id: string): Promise<void> { 
-    await delay();
-    this.announcements = this.announcements.filter(a => a.id !== id);
-    save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
-  }
+  async getBookings() { await this.delay(); return [...this.bookings]; }
+  async addBooking(booking: Booking) { await this.delay(); if(!booking.id) booking.id = this.generateId(); this.bookings.push(booking); this.save(STORAGE_KEYS.BOOKINGS, this.bookings); }
+  async updateBookingStatus(id: string, status: BookingStatus) { await this.delay(); const b = this.bookings.find(x => x.id === id); if(b) { b.status = status; this.save(STORAGE_KEYS.BOOKINGS, this.bookings); } }
+  async updateBooking(booking: Booking) { await this.delay(); const idx = this.bookings.findIndex(b => b.id === booking.id); if(idx !== -1) { this.bookings[idx] = booking; this.save(STORAGE_KEYS.BOOKINGS, this.bookings); } }
+  async deleteBooking(id: string) { await this.delay(); this.bookings = this.bookings.filter(b => b.id !== id); this.save(STORAGE_KEYS.BOOKINGS, this.bookings); }
 
-  // --- BOOKINGS ---
-  async getBookings(): Promise<Booking[]> { await delay(); return [...this.bookings]; }
-  async addBooking(booking: Booking): Promise<void> { 
-    await delay();
-    if(!booking.id) booking.id = this.generateId();
-    this.bookings.push(booking);
-    save(STORAGE_KEYS.BOOKINGS, this.bookings); 
-  }
-  async updateBookingStatus(id: string, status: BookingStatus): Promise<void> {
-    await delay();
-    const b = this.bookings.find(x => x.id === id);
-    if (b) {
-      b.status = status;
-      save(STORAGE_KEYS.BOOKINGS, this.bookings);
-    }
-  }
-  async updateBooking(booking: Booking): Promise<void> {
-      await delay();
-      const idx = this.bookings.findIndex(b => b.id === booking.id);
-      if(idx !== -1) {
-          this.bookings[idx] = booking;
-          save(STORAGE_KEYS.BOOKINGS, this.bookings);
-      }
-  }
-  async deleteBooking(id: string): Promise<void> {
-      await delay();
-      this.bookings = this.bookings.filter(b => b.id !== id);
-      save(STORAGE_KEYS.BOOKINGS, this.bookings);
-  }
+  async getRoomDetails() { await this.delay(); return [...this.roomDetails]; }
+  async updateRoomDetails(details: RoomDetail) { await this.delay(); const idx = this.roomDetails.findIndex(r => r.id === details.id); if(idx !== -1) { this.roomDetails[idx] = details; } else { this.roomDetails.push(details); } this.save(STORAGE_KEYS.ROOM_DETAILS, this.roomDetails); }
 
-  // --- ROOM DETAILS ---
-  async getRoomDetails(): Promise<RoomDetail[]> { await delay(); return [...this.roomDetails]; }
-  async updateRoomDetails(details: RoomDetail): Promise<void> {
-      await delay();
-      const idx = this.roomDetails.findIndex(r => r.id === details.id);
-      if (idx !== -1) {
-          this.roomDetails[idx] = details;
-      } else {
-          this.roomDetails.push(details);
-      }
-      save(STORAGE_KEYS.ROOM_DETAILS, this.roomDetails);
-  }
-  
-  // --- GENEALOGY ---
-  async getTreeMembers(): Promise<TreeMember[]> { await delay(); return [...this.treeMembers]; }
-  async addTreeMember(member: TreeMember): Promise<void> { 
-    await delay();
-    if(!member.id) member.id = this.generateId();
-    this.treeMembers.push(member);
-    save(STORAGE_KEYS.TREE, this.treeMembers); 
-  }
-  async updateTreeMember(member: TreeMember): Promise<void> {
-    await delay();
-    const idx = this.treeMembers.findIndex(m => m.id === member.id);
-    if (idx !== -1) {
-      this.treeMembers[idx] = member;
-      save(STORAGE_KEYS.TREE, this.treeMembers);
-    }
-  }
-  async deleteTreeMember(id: string): Promise<void> {
-      await delay();
-      this.treeMembers = this.treeMembers.filter(m => m.id !== id).map(m => ({
-          ...m,
-          fatherId: m.fatherId === id ? undefined : m.fatherId,
-          motherId: m.motherId === id ? undefined : m.motherId,
-          spouseId: m.spouseId === id ? undefined : m.spouseId
-      }));
-      save(STORAGE_KEYS.TREE, this.treeMembers);
-  }
-  
-  async getHierarchicalTree(): Promise<any> {
-    await delay();
+  async getTreeMembers() { await this.delay(); return [...this.treeMembers]; }
+  async addTreeMember(member: TreeMember) { await this.delay(); if(!member.id) member.id = this.generateId(); this.treeMembers.push(member); this.save(STORAGE_KEYS.TREE, this.treeMembers); }
+  async updateTreeMember(member: TreeMember) { await this.delay(); const idx = this.treeMembers.findIndex(m => m.id === member.id); if(idx !== -1) { this.treeMembers[idx] = member; this.save(STORAGE_KEYS.TREE, this.treeMembers); } }
+  async deleteTreeMember(id: string) { await this.delay(); this.treeMembers = this.treeMembers.filter(m => m.id !== id).map(m => ({ ...m, fatherId: m.fatherId === id ? undefined : m.fatherId, motherId: m.motherId === id ? undefined : m.motherId, spouseId: m.spouseId === id ? undefined : m.spouseId })); this.save(STORAGE_KEYS.TREE, this.treeMembers); }
+  async getHierarchicalTree() {
+    await this.delay();
     const root = this.treeMembers.find(m => !m.fatherId && !m.motherId && m.birthDate?.startsWith('1930'));
     const effectiveRoot = root || this.treeMembers.sort((a,b) => (a.birthDate || '9999').localeCompare(b.birthDate || '9999'))[0];
     if (!effectiveRoot) return null;
@@ -450,152 +367,328 @@ class MockService {
     };
     return buildNode(effectiveRoot);
   }
-  
-  async getHistoricalEvents(): Promise<HistoricalEvent[]> { await delay(); return [...this.historicalEvents]; }
+  async getHistoricalEvents() { await this.delay(); return [...this.historicalEvents]; }
 
-  // --- ALBUM ---
-  async getFolders(): Promise<MediaFolder[]> { await delay(); return [...this.folders]; }
-  async addFolder(folder: MediaFolder): Promise<void> { 
-    await delay();
-    if(!folder.id) folder.id = this.generateId();
-    this.folders.push(folder); 
-    save(STORAGE_KEYS.FOLDERS, this.folders);
-  }
-  async updateFolder(folder: MediaFolder): Promise<void> {
-      await delay();
-      const idx = this.folders.findIndex(f => f.id === folder.id);
-      if(idx !== -1) {
-          this.folders[idx] = folder;
-          save(STORAGE_KEYS.FOLDERS, this.folders);
-      }
-  }
-  async deleteFolder(id: string): Promise<void> {
-    await delay();
-    this.media = this.media.filter(m => m.folderId !== id);
-    this.folders = this.folders.filter(f => f.id !== id);
-    save(STORAGE_KEYS.MEDIA, this.media);
-    save(STORAGE_KEYS.FOLDERS, this.folders);
-  }
+  async getFolders() { await this.delay(); return [...this.folders]; }
+  async addFolder(folder: MediaFolder) { await this.delay(); if(!folder.id) folder.id = this.generateId(); this.folders.push(folder); this.save(STORAGE_KEYS.FOLDERS, this.folders); }
+  async updateFolder(folder: MediaFolder) { await this.delay(); const idx = this.folders.findIndex(f => f.id === folder.id); if(idx !== -1) { this.folders[idx] = folder; this.save(STORAGE_KEYS.FOLDERS, this.folders); } }
+  async deleteFolder(id: string) { await this.delay(); this.media = this.media.filter(m => m.folderId !== id); this.folders = this.folders.filter(f => f.id !== id); this.save(STORAGE_KEYS.MEDIA, this.media); this.save(STORAGE_KEYS.FOLDERS, this.folders); }
+  async getMedia(folderId?: string) { await this.delay(); return folderId ? this.media.filter(m => m.folderId === folderId) : this.media.filter(m => !m.folderId); }
+  async getAllMedia() { await this.delay(); return [...this.media]; }
+  async addMedia(item: MediaItem) { await this.delay(); if(!item.id) item.id = this.generateId(); this.media.push(item); this.save(STORAGE_KEYS.MEDIA, this.media); }
+  async updateMedia(item: MediaItem) { await this.delay(); const idx = this.media.findIndex(m => m.id === item.id); if(idx !== -1) { this.media[idx] = item; this.save(STORAGE_KEYS.MEDIA, this.media); } }
+  async deleteMedia(id: string) { await this.delay(); this.media = this.media.filter(m => m.id !== id); this.save(STORAGE_KEYS.MEDIA, this.media); }
 
-  async getMedia(folderId?: string): Promise<MediaItem[]> { 
-    await delay();
-    if(folderId) return this.media.filter(m => m.folderId === folderId);
-    return this.media.filter(m => !m.folderId); 
-  }
-  
-  async getAllMedia(): Promise<MediaItem[]> { await delay(); return [...this.media]; }
-  
-  async addMedia(item: MediaItem): Promise<void> { 
-    await delay();
-    if(!item.id) item.id = this.generateId();
-    this.media.push(item);
-    save(STORAGE_KEYS.MEDIA, this.media); 
-  }
-  async updateMedia(item: MediaItem): Promise<void> {
-      await delay();
-      const idx = this.media.findIndex(m => m.id === item.id);
-      if(idx !== -1) {
-        this.media[idx] = item;
-        save(STORAGE_KEYS.MEDIA, this.media);
-      }
-  }
-  async deleteMedia(id: string): Promise<void> { 
-    await delay();
-    this.media = this.media.filter(m => m.id !== id); 
-    save(STORAGE_KEYS.MEDIA, this.media);
-  }
+  async getVelezContent() { await this.delay(); return {...this.velezContent}; }
+  async updateVelezContent(content: LosVelezContent) { await this.delay(); this.velezContent = content; this.save(STORAGE_KEYS.VELEZ, this.velezContent); }
 
-  // --- LOS VELEZ ---
-  async getVelezContent(): Promise<LosVelezContent> { await delay(); return {...this.velezContent}; }
-  async updateVelezContent(content: LosVelezContent): Promise<void> { 
-    await delay();
-    this.velezContent = content;
-    save(STORAGE_KEYS.VELEZ, this.velezContent); 
-  }
+  async getPosts() { await this.delay(); return [...this.posts]; }
+  async addPost(post: Post) { await this.delay(); if(!post.id) post.id = this.generateId(); this.posts.unshift(post); this.save(STORAGE_KEYS.POSTS, this.posts); }
+  async updatePost(post: Post) { await this.delay(); const idx = this.posts.findIndex(p => p.id === post.id); if(idx !== -1) { this.posts[idx] = post; this.save(STORAGE_KEYS.POSTS, this.posts); } }
+  async deletePost(id: string) { await this.delay(); this.posts = this.posts.filter(p => p.id !== id); this.save(STORAGE_KEYS.POSTS, this.posts); }
+  async toggleLikePost(postId: string, userId: string) { await this.delay(); const post = this.posts.find(p => p.id === postId); if(post) { if(!post.likes) post.likes = []; if(post.likes.includes(userId)) { post.likes = post.likes.filter(id => id !== userId); } else { post.likes.push(userId); } this.save(STORAGE_KEYS.POSTS, this.posts); } }
+  async addCommentToPost(postId: string, comment: Comment) { await this.delay(); const post = this.posts.find(p => p.id === postId); if(post) { if(!post.comments) post.comments = []; if(!comment.id) comment.id = this.generateId(); post.comments.push(comment); this.save(STORAGE_KEYS.POSTS, this.posts); } }
 
-  // --- POSTS ---
-  async getPosts(role?: UserRole): Promise<Post[]> { await delay(); return [...this.posts]; }
-  async addPost(post: Post): Promise<void> { 
-    await delay();
-    if(!post.id) post.id = this.generateId();
-    this.posts.unshift(post);
-    save(STORAGE_KEYS.POSTS, this.posts); 
-  }
-  async updatePost(post: Post): Promise<void> {
-    await delay();
-    const idx = this.posts.findIndex(p => p.id === post.id);
-    if(idx !== -1) {
-      this.posts[idx] = post;
-      save(STORAGE_KEYS.POSTS, this.posts);
-    }
-  }
-  async deletePost(id: string): Promise<void> {
-    await delay();
-    this.posts = this.posts.filter(p => p.id !== id);
-    save(STORAGE_KEYS.POSTS, this.posts);
-  }
-  async toggleLikePost(postId: string, userId: string): Promise<void> {
-      await delay();
-      const post = this.posts.find(p => p.id === postId);
-      if(post) {
-          if(!post.likes) post.likes = [];
-          if(post.likes.includes(userId)) {
-              post.likes = post.likes.filter(id => id !== userId);
-          } else {
-              post.likes.push(userId);
-          }
-          save(STORAGE_KEYS.POSTS, this.posts);
-      }
-  }
-  async addCommentToPost(postId: string, comment: Comment): Promise<void> {
-      await delay();
-      const post = this.posts.find(p => p.id === postId);
-      if(post) {
-          if(!post.comments) post.comments = [];
-          if(!comment.id) comment.id = this.generateId();
-          post.comments.push(comment);
-          save(STORAGE_KEYS.POSTS, this.posts);
-      }
-  }
+  async getLeaderboard() { await this.delay(); return this.leaderboard.sort((a,b) => b.score - a.score); }
+  async addScore(result: QuizResult) { await this.delay(); this.leaderboard.push(result); this.save(STORAGE_KEYS.SCORES, this.leaderboard); }
 
-  // --- GAMES ---
-  async getLeaderboard(): Promise<QuizResult[]> { await delay(); return this.leaderboard.sort((a,b) => b.score - a.score); }
-  async addScore(result: QuizResult): Promise<void> { 
-    await delay();
-    this.leaderboard.push(result);
-    save(STORAGE_KEYS.SCORES, this.leaderboard); 
-  }
+  async getPodcasts() { await this.delay(); return this.podcasts.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()); }
+  async addPodcast(podcast: Podcast) { await this.delay(); if(!podcast.id) podcast.id = this.generateId(); this.podcasts.push(podcast); this.save(STORAGE_KEYS.PODCASTS, this.podcasts); }
 
-  // --- PODCASTS ---
-  async getPodcasts(): Promise<Podcast[]> { await delay(); return this.podcasts.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()); }
-  async addPodcast(podcast: Podcast): Promise<void> { 
-    await delay();
-    if(!podcast.id) podcast.id = this.generateId();
-    this.podcasts.push(podcast);
-    save(STORAGE_KEYS.PODCASTS, this.podcasts); 
-  }
-
-  // --- FUNDACION ---
-  async getFundacionBlocks(): Promise<FundacionBlock[]> { await delay(); return this.fundacionBlocks.sort((a,b) => a.order - b.order); }
-  async addFundacionBlock(block: FundacionBlock): Promise<void> { 
-    await delay();
-    if(!block.id) block.id = this.generateId();
-    this.fundacionBlocks.push(block);
-    save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); 
-  }
-  async updateFundacionBlock(block: FundacionBlock): Promise<void> {
-      await delay();
-      const idx = this.fundacionBlocks.findIndex(b => b.id === block.id);
-      if(idx !== -1) {
-        this.fundacionBlocks[idx] = block;
-        save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks);
-      }
-  }
-  async deleteFundacionBlock(id: string): Promise<void> { 
-    await delay();
-    this.fundacionBlocks = this.fundacionBlocks.filter(b => b.id !== id);
-    save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); 
-  }
+  async getFundacionBlocks() { await this.delay(); return this.fundacionBlocks.sort((a,b) => a.order - b.order); }
+  async addFundacionBlock(block: FundacionBlock) { await this.delay(); if(!block.id) block.id = this.generateId(); this.fundacionBlocks.push(block); this.save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); }
+  async updateFundacionBlock(block: FundacionBlock) { await this.delay(); const idx = this.fundacionBlocks.findIndex(b => b.id === block.id); if(idx !== -1) { this.fundacionBlocks[idx] = block; this.save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); } }
+  async deleteFundacionBlock(id: string) { await this.delay(); this.fundacionBlocks = this.fundacionBlocks.filter(b => b.id !== id); this.save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); }
 }
 
-export const mockService = new MockService();
+// --- FIRESTORE IMPLEMENTATION ---
+class FirestoreDataService implements IDataService {
+    
+    // Fallback ID generator for when not letting Firestore auto-gen (to maintain structure)
+    private generateId(): string { return Date.now().toString(36) + Math.random().toString(36).substr(2); }
+
+    // Storage
+    async uploadFile(file: File): Promise<string> {
+        try {
+            const storageRef = ref(storage, `uploads/${Date.now()}_${file.name}`);
+            const snapshot = await uploadBytes(storageRef, file);
+            return await getDownloadURL(snapshot.ref);
+        } catch (e) {
+            console.error("Firestore Upload Error", e);
+            throw e;
+        }
+    }
+
+    // Config
+    async getLogoUrl(): Promise<string> {
+        const d = await getDoc(doc(db, 'config', 'main'));
+        return d.exists() ? d.data().logoUrl : DEFAULT_LOGO;
+    }
+    async updateLogoUrl(url: string): Promise<void> {
+        await setDoc(doc(db, 'config', 'main'), { logoUrl: url }, { merge: true });
+    }
+
+    // Auth (Read-only mostly as Auth service handles writes)
+    async login(email: string, password?: string): Promise<User | undefined> {
+        // This is handled by Auth Service typically, but we implement basic fetch
+        return undefined; 
+    }
+    async getUsers(): Promise<User[]> {
+        const snap = await getDocs(collection(db, 'users'));
+        return snap.docs.map(d => ({ id: d.id, ...d.data() } as User));
+    }
+    async addUser(user: User): Promise<void> {
+        await setDoc(doc(db, 'users', user.id), user);
+    }
+    async deleteUser(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'users', id));
+    }
+    async updateUserStatus(id: string, status: UserStatus): Promise<void> {
+        await updateDoc(doc(db, 'users', id), { status });
+    }
+    async updateUserRole(id: string, role: UserRole): Promise<void> {
+        await updateDoc(doc(db, 'users', id), { role });
+    }
+    async updateUserAvatar(id: string, avatar: string): Promise<void> {
+        await updateDoc(doc(db, 'users', id), { avatar });
+    }
+    async toggleNewsletterSubscription(id: string): Promise<void> {
+        const u = await getDoc(doc(db, 'users', id));
+        if(u.exists()) {
+            await updateDoc(doc(db, 'users', id), { newsletterSubscribed: !u.data().newsletterSubscribed });
+        }
+    }
+
+    // Messages
+    async sendContactEmail(fromUserId: string, subject: string, message: string): Promise<boolean> {
+        const userDoc = await getDoc(doc(db, 'users', fromUserId));
+        if(!userDoc.exists()) return false;
+        const u = userDoc.data() as User;
+        const msg: ContactMessage = {
+            id: this.generateId(),
+            fromUserId,
+            fromUserName: u.name,
+            fromUserEmail: u.email,
+            subject, message,
+            date: new Date().toISOString(),
+            read: false
+        };
+        await setDoc(doc(db, 'messages', msg.id), msg);
+        return true;
+    }
+    async getAdminMessages(): Promise<ContactMessage[]> {
+        const snap = await getDocs(collection(db, 'messages'));
+        return snap.docs.map(d => d.data() as ContactMessage);
+    }
+    async deleteAdminMessage(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'messages', id));
+    }
+    async sendAdminNotification(subject: string, message: string): Promise<void> {
+        console.log("Admin notification sent (simulated):", subject);
+    }
+
+    // Newsletter
+    generateNewsletterPreview(): string { return "Newsletter content generated from Firestore data..."; }
+    async sendMonthlyNewsletter(customContent?: string): Promise<{success: boolean, count: number}> {
+        return { success: true, count: 0 }; // Placeholder
+    }
+
+    // Announcements
+    async getAnnouncements(): Promise<Announcement[]> {
+        const snap = await getDocs(collection(db, 'announcements'));
+        return snap.docs.map(d => d.data() as Announcement);
+    }
+    async addAnnouncement(ann: Announcement): Promise<void> {
+        const id = ann.id || this.generateId();
+        await setDoc(doc(db, 'announcements', id), { ...ann, id });
+    }
+    async updateAnnouncement(id: string, message: string, title: string): Promise<void> {
+        await updateDoc(doc(db, 'announcements', id), { message, title });
+    }
+    async deleteAnnouncement(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'announcements', id));
+    }
+
+    // Bookings
+    async getBookings(): Promise<Booking[]> {
+        const snap = await getDocs(collection(db, 'bookings'));
+        return snap.docs.map(d => d.data() as Booking);
+    }
+    async addBooking(booking: Booking): Promise<void> {
+        const id = booking.id || this.generateId();
+        await setDoc(doc(db, 'bookings', id), { ...booking, id });
+    }
+    async updateBookingStatus(id: string, status: BookingStatus): Promise<void> {
+        await updateDoc(doc(db, 'bookings', id), { status });
+    }
+    async updateBooking(booking: Booking): Promise<void> {
+        await setDoc(doc(db, 'bookings', booking.id), booking);
+    }
+    async deleteBooking(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'bookings', id));
+    }
+
+    // Rooms
+    async getRoomDetails(): Promise<RoomDetail[]> {
+        const snap = await getDocs(collection(db, 'room_details'));
+        return snap.docs.map(d => d.data() as RoomDetail);
+    }
+    async updateRoomDetails(details: RoomDetail): Promise<void> {
+        await setDoc(doc(db, 'room_details', details.id), details);
+    }
+
+    // Tree
+    async getTreeMembers(): Promise<TreeMember[]> {
+        const snap = await getDocs(collection(db, 'tree_members'));
+        return snap.docs.map(d => d.data() as TreeMember);
+    }
+    async addTreeMember(member: TreeMember): Promise<void> {
+        const id = member.id || this.generateId();
+        await setDoc(doc(db, 'tree_members', id), { ...member, id });
+    }
+    async updateTreeMember(member: TreeMember): Promise<void> {
+        await setDoc(doc(db, 'tree_members', member.id), member);
+    }
+    async deleteTreeMember(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'tree_members', id));
+    }
+    async getHierarchicalTree(): Promise<any> {
+        const members = await this.getTreeMembers();
+        const root = members.find(m => !m.fatherId && !m.motherId && m.birthDate?.startsWith('1930'));
+        const effectiveRoot = root || members.sort((a,b) => (a.birthDate || '9999').localeCompare(b.birthDate || '9999'))[0];
+        if (!effectiveRoot) return null;
+        const buildNode = (member: TreeMember): any => {
+            const children = members.filter(m => m.fatherId === member.id || m.motherId === member.id);
+            return { ...member, children: children.length > 0 ? children.map(buildNode) : undefined };
+        };
+        return buildNode(effectiveRoot);
+    }
+    async getHistoricalEvents(): Promise<HistoricalEvent[]> {
+        const snap = await getDocs(collection(db, 'historical_events'));
+        if(snap.empty) return MOCK_HISTORY; // Fallback for init
+        return snap.docs.map(d => d.data() as HistoricalEvent);
+    }
+
+    // Media
+    async getFolders(): Promise<MediaFolder[]> {
+        const snap = await getDocs(collection(db, 'folders'));
+        return snap.docs.map(d => d.data() as MediaFolder);
+    }
+    async addFolder(folder: MediaFolder): Promise<void> {
+        const id = folder.id || this.generateId();
+        await setDoc(doc(db, 'folders', id), { ...folder, id });
+    }
+    async updateFolder(folder: MediaFolder): Promise<void> {
+        await setDoc(doc(db, 'folders', folder.id), folder);
+    }
+    async deleteFolder(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'folders', id));
+        // Note: Real Firestore implementations should use Cloud Functions or batched writes to delete sub-media
+    }
+    async getMedia(folderId?: string): Promise<MediaItem[]> {
+        // Simplified fetch all then filter (for strict typing matching without complex queries here)
+        // In prod, use query(collection(db, 'media'), where('folderId', '==', folderId))
+        const snap = await getDocs(collection(db, 'media'));
+        const all = snap.docs.map(d => d.data() as MediaItem);
+        return folderId ? all.filter(m => m.folderId === folderId) : all.filter(m => !m.folderId);
+    }
+    async getAllMedia(): Promise<MediaItem[]> {
+        const snap = await getDocs(collection(db, 'media'));
+        return snap.docs.map(d => d.data() as MediaItem);
+    }
+    async addMedia(item: MediaItem): Promise<void> {
+        const id = item.id || this.generateId();
+        await setDoc(doc(db, 'media', id), { ...item, id });
+    }
+    async updateMedia(item: MediaItem): Promise<void> {
+        await setDoc(doc(db, 'media', item.id), item);
+    }
+    async deleteMedia(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'media', id));
+    }
+
+    // Content
+    async getVelezContent(): Promise<LosVelezContent> {
+        const d = await getDoc(doc(db, 'content', 'velez'));
+        return d.exists() ? d.data() as LosVelezContent : INITIAL_VELEZ_CONTENT;
+    }
+    async updateVelezContent(content: LosVelezContent): Promise<void> {
+        await setDoc(doc(db, 'content', 'velez'), content);
+    }
+
+    // Posts
+    async getPosts(role?: UserRole): Promise<Post[]> {
+        const snap = await getDocs(collection(db, 'posts'));
+        return snap.docs.map(d => d.data() as Post);
+    }
+    async addPost(post: Post): Promise<void> {
+        const id = post.id || this.generateId();
+        await setDoc(doc(db, 'posts', id), { ...post, id });
+    }
+    async updatePost(post: Post): Promise<void> {
+        await setDoc(doc(db, 'posts', post.id), post);
+    }
+    async deletePost(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'posts', id));
+    }
+    async toggleLikePost(postId: string, userId: string): Promise<void> {
+        const d = await getDoc(doc(db, 'posts', postId));
+        if(d.exists()) {
+            const p = d.data() as Post;
+            let likes = p.likes || [];
+            if(likes.includes(userId)) likes = likes.filter(id => id !== userId);
+            else likes.push(userId);
+            await updateDoc(doc(db, 'posts', postId), { likes });
+        }
+    }
+    async addCommentToPost(postId: string, comment: Comment): Promise<void> {
+        const d = await getDoc(doc(db, 'posts', postId));
+        if(d.exists()) {
+            const p = d.data() as Post;
+            const comments = p.comments || [];
+            comments.push(comment);
+            await updateDoc(doc(db, 'posts', postId), { comments });
+        }
+    }
+
+    // Games
+    async getLeaderboard(): Promise<QuizResult[]> {
+        const snap = await getDocs(collection(db, 'scores'));
+        const scores = snap.docs.map(d => d.data() as QuizResult);
+        return scores.sort((a,b) => b.score - a.score);
+    }
+    async addScore(result: QuizResult): Promise<void> {
+        await setDoc(doc(db, 'scores', `${result.userId}_${Date.now()}`), result);
+    }
+
+    // Podcast
+    async getPodcasts(): Promise<Podcast[]> {
+        const snap = await getDocs(collection(db, 'podcasts'));
+        return snap.docs.map(d => d.data() as Podcast).sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
+    async addPodcast(podcast: Podcast): Promise<void> {
+        const id = podcast.id || this.generateId();
+        await setDoc(doc(db, 'podcasts', id), { ...podcast, id });
+    }
+
+    // Fundacion
+    async getFundacionBlocks(): Promise<FundacionBlock[]> {
+        const snap = await getDocs(collection(db, 'fundacion'));
+        return snap.docs.map(d => d.data() as FundacionBlock).sort((a,b) => a.order - b.order);
+    }
+    async addFundacionBlock(block: FundacionBlock): Promise<void> {
+        const id = block.id || this.generateId();
+        await setDoc(doc(db, 'fundacion', id), { ...block, id });
+    }
+    async updateFundacionBlock(block: FundacionBlock): Promise<void> {
+        await setDoc(doc(db, 'fundacion', block.id), block);
+    }
+    async deleteFundacionBlock(id: string): Promise<void> {
+        await deleteDoc(doc(db, 'fundacion', id));
+    }
+}
+
+// --- SWITCHER ---
+const ENABLE_FIRESTORE = false; // TOGGLE THIS TO TRUE TO USE REAL DATABASE
+
+export const mockService = ENABLE_FIRESTORE ? new FirestoreDataService() : new LocalService();

@@ -18,10 +18,15 @@ export enum RoomType {
   CASTILLO = 'Castillo'
 }
 
+export interface RoomMedia {
+  url: string;
+  type: MediaType;
+}
+
 export interface RoomDetail {
   id: RoomType;
   description: string;
-  imageUrl?: string;
+  media: RoomMedia[];
 }
 
 export enum BookingStatus {

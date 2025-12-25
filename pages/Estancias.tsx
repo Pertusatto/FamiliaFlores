@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { User, UserRole, Booking, RoomType, BookingStatus, Announcement, RoomDetail } from '../types';
+import { User, UserRole, Booking, RoomType, BookingStatus, Announcement, RoomDetail, MediaType, RoomMedia } from '../types';
 import { mockService } from '../services/mockService';
 import { addDays, format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, isWithinInterval, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Check, X, Lock, Plus, CalendarOff, Trash2, ShieldAlert, Megaphone, Edit2, Save, Search, Calendar as CalendarIcon, Info } from 'lucide-react';
+import { Check, X, Lock, Plus, CalendarOff, Trash2, ShieldAlert, Megaphone, Edit2, Save, Search, Calendar as CalendarIcon, Info, ChevronLeft, ChevronRight, Image as ImageIcon, Video } from 'lucide-react';
 import { RichText } from '../components/RichText';
 
 interface EstanciasProps {
@@ -30,6 +30,10 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   // Room Details Editing (Admin)
   const [editingRoomId, setEditingRoomId] = useState<RoomType | null>(null);
   const [editRoomDesc, setEditRoomDesc] = useState('');
+  const [editRoomMedia, setEditRoomMedia] = useState<RoomMedia[]>([]);
+
+  // Carousel State
+  const [activeSlides, setActiveSlides] = useState<Record<string, number>>({});
 
   // Announcements State
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -186,17 +190,51 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   }
 
   // Room Details Handlers
-  const handleEditRoom = (room: RoomType, currentDesc: string) => {
+  const handleEditRoom = (room: RoomType, detail: RoomDetail) => {
       setEditingRoomId(room);
-      setEditRoomDesc(currentDesc);
+      setEditRoomDesc(detail.description);
+      setEditRoomMedia([...(detail.media || [])]);
   };
 
   const handleSaveRoom = async () => {
       if(editingRoomId) {
-          await mockService.updateRoomDetails({ id: editingRoomId, description: editRoomDesc });
+          await mockService.updateRoomDetails({ 
+              id: editingRoomId, 
+              description: editRoomDesc,
+              media: editRoomMedia 
+          });
           setEditingRoomId(null);
           refreshData();
       }
+  };
+
+  const handleAddMedia = async (e: React.ChangeEvent<HTMLInputElement>, type: MediaType) => {
+      if (e.target.files && e.target.files[0]) {
+          const url = await mockService.uploadFile(e.target.files[0]);
+          if (editRoomMedia.length < 5) {
+              setEditRoomMedia([...editRoomMedia, { url, type }]);
+          }
+      }
+  };
+
+  const handleRemoveMedia = (index: number) => {
+      const newMedia = [...editRoomMedia];
+      newMedia.splice(index, 1);
+      setEditRoomMedia(newMedia);
+  };
+
+  const handleNextSlide = (roomId: string, max: number) => {
+      setActiveSlides(prev => ({
+          ...prev,
+          [roomId]: ((prev[roomId] || 0) + 1) % max
+      }));
+  };
+
+  const handlePrevSlide = (roomId: string, max: number) => {
+      setActiveSlides(prev => ({
+          ...prev,
+          [roomId]: ((prev[roomId] || 0) - 1 + max) % max
+      }));
   };
 
   // Announcement Handlers
@@ -262,104 +300,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
         <div className="xl:col-span-2 space-y-8">
             
-            {/* Room Information Section */}
-            <div className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 p-8">
-                <h3 className="font-serif font-bold text-2xl text-zinc-800 mb-6 flex items-center">
-                    <Info className="w-5 h-5 mr-2 text-rose-500"/> Información de Alojamientos
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    {Object.values(RoomType).map(room => {
-                        const detail = roomDetails.find(r => r.id === room);
-                        const description = detail?.description || 'Sin descripción disponible.';
-                        
-                        return (
-                            <div key={room} className="bg-zinc-50 rounded-2xl p-6 border border-zinc-100 relative group hover:shadow-md transition-shadow">
-                                <h4 className="font-bold text-zinc-900 text-lg mb-2">{room}</h4>
-                                {editingRoomId === room ? (
-                                    <div className="space-y-3">
-                                        <textarea 
-                                            value={editRoomDesc}
-                                            onChange={e => setEditRoomDesc(e.target.value)}
-                                            className="w-full p-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-rose-200"
-                                            rows={4}
-                                        />
-                                        <div className="flex justify-end gap-2">
-                                            <button onClick={() => setEditingRoomId(null)} className="text-xs text-zinc-500 font-bold">Cancelar</button>
-                                            <button onClick={handleSaveRoom} className="text-xs bg-zinc-900 text-white px-3 py-1 rounded-full">Guardar</button>
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <p className="text-zinc-600 text-sm leading-relaxed min-h-[60px]">{description}</p>
-                                )}
-                                
-                                {isAdmin && editingRoomId !== room && (
-                                    <button 
-                                        onClick={() => handleEditRoom(room, description)}
-                                        className="absolute top-4 right-4 text-zinc-400 hover:text-zinc-800 opacity-0 group-hover:opacity-100 transition-opacity"
-                                        title="Editar descripción"
-                                    >
-                                        <Edit2 className="w-4 h-4" />
-                                    </button>
-                                )}
-                            </div>
-                        );
-                    })}
-                </div>
-            </div>
-
-            {/* Calendar View */}
-            <div className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 p-10 overflow-hidden">
-                <div className="flex justify-between items-center mb-8">
-                    <h3 className="font-bold text-2xl font-serif text-zinc-800 capitalize">{format(currentMonth, 'MMMM yyyy', { locale: es })}</h3>
-                    <div className="flex space-x-2 bg-zinc-50 rounded-full p-2">
-                        <button onClick={() => setCurrentMonth(addDays(currentMonth, -30))} className="px-6 py-2 rounded-full hover:bg-white hover:shadow-sm text-sm font-bold text-zinc-600 transition-all">Anterior</button>
-                        <button onClick={() => setCurrentMonth(addDays(currentMonth, 30))} className="px-6 py-2 rounded-full hover:bg-white hover:shadow-sm text-sm font-bold text-zinc-600 transition-all">Siguiente</button>
-                    </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                    <div className="min-w-[700px]">
-                        {/* Header Days */}
-                        <div className="grid grid-cols-[100px_repeat(31,1fr)] gap-1 mb-4">
-                            <div className="font-bold text-zinc-400 text-xs uppercase tracking-wider mt-auto"></div>
-                            {daysInMonth.map(d => (
-                                <div key={d.toString()} className="text-center text-xs font-bold text-zinc-400">
-                                    {format(d, 'd')}
-                                </div>
-                            ))}
-                        </div>
-
-                        {/* Rooms Rows */}
-                        {Object.values(RoomType).map(room => (
-                            <div key={room} className="grid grid-cols-[100px_repeat(31,1fr)] gap-1 mb-4 items-center group">
-                                <div className="text-sm font-bold text-zinc-600 font-serif">{room}</div>
-                                {daysInMonth.map(d => {
-                                    const booking = getRoomStatusForDay(d, room);
-                                    let bgClass = 'bg-zinc-50 border border-zinc-100'; 
-                                    if (booking) {
-                                        if (booking.status === BookingStatus.BLOCKED) bgClass = 'bg-zinc-800 border-zinc-800'; 
-                                        else bgClass = 'bg-rose-300 border-rose-300 shadow-sm';
-                                    }
-                                    return (
-                                        <div 
-                                            key={d.toString()} 
-                                            className={`h-12 rounded-lg ${bgClass} transition-all duration-300 ${!booking && 'group-hover:bg-rose-50'}`}
-                                            title={booking ? `${booking.status}: ${booking.userName}` : 'Libre'}
-                                        />
-                                    );
-                                })}
-                            </div>
-                        ))}
-                    </div>
-                </div>
-                <div className="mt-8 flex gap-8 text-sm text-zinc-500 font-medium">
-                    <div className="flex items-center"><div className="w-4 h-4 border border-zinc-200 bg-zinc-50 mr-3 rounded-md"></div> Libre</div>
-                    <div className="flex items-center"><div className="w-4 h-4 bg-rose-300 mr-3 rounded-md"></div> Ocupado</div>
-                    <div className="flex items-center"><div className="w-4 h-4 bg-zinc-800 mr-3 rounded-md"></div> Bloqueado</div>
-                </div>
-            </div>
-
-            {/* Announcements Board */}
+            {/* Announcements Board (MOVED TO TOP) */}
             <div className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 p-10">
                 <div className="flex items-center justify-between mb-8 border-b border-zinc-50 pb-6">
                     <div className="flex items-center gap-4">
@@ -440,6 +381,161 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                         </div>
                     ))}
                     {estanciaAnnouncements.length === 0 && <p className="text-zinc-400 italic text-center py-4">No hay anuncios activos.</p>}
+                </div>
+            </div>
+
+            {/* Room Information Section */}
+            <div className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 p-8">
+                <h3 className="font-serif font-bold text-2xl text-zinc-800 mb-6 flex items-center">
+                    <Info className="w-5 h-5 mr-2 text-rose-500"/> Información de Espacios
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {Object.values(RoomType).map(room => {
+                        const detail = roomDetails.find(r => r.id === room) || { id: room, description: 'Sin descripción.', media: [] };
+                        const mediaList = detail.media || [];
+                        const currentIndex = activeSlides[room] || 0;
+                        const currentMedia = mediaList[currentIndex];
+                        
+                        return (
+                            <div key={room} className="bg-zinc-50 rounded-2xl border border-zinc-100 relative group overflow-hidden flex flex-col">
+                                {editingRoomId === room ? (
+                                    <div className="p-4 space-y-4">
+                                        <h4 className="font-bold text-zinc-900 text-lg">{room}</h4>
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {editRoomMedia.map((m, idx) => (
+                                                <div key={idx} className="relative aspect-square rounded-lg overflow-hidden bg-zinc-200">
+                                                    {m.type === MediaType.PHOTO ? (
+                                                        <img src={m.url} className="w-full h-full object-cover"/>
+                                                    ) : (
+                                                        <video src={m.url} className="w-full h-full object-cover"/>
+                                                    )}
+                                                    <button onClick={() => handleRemoveMedia(idx)} className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1"><X size={10}/></button>
+                                                </div>
+                                            ))}
+                                            {editRoomMedia.length < 5 && (
+                                                <div className="flex flex-col gap-1">
+                                                    <label className="flex-1 border-2 border-dashed border-zinc-300 rounded-lg flex items-center justify-center cursor-pointer hover:bg-zinc-100">
+                                                        <ImageIcon size={16} className="text-zinc-400"/>
+                                                        <input type="file" className="hidden" accept="image/*" onChange={(e) => handleAddMedia(e, MediaType.PHOTO)}/>
+                                                    </label>
+                                                    <label className="flex-1 border-2 border-dashed border-zinc-300 rounded-lg flex items-center justify-center cursor-pointer hover:bg-zinc-100">
+                                                        <Video size={16} className="text-zinc-400"/>
+                                                        <input type="file" className="hidden" accept="video/*" onChange={(e) => handleAddMedia(e, MediaType.VIDEO)}/>
+                                                    </label>
+                                                </div>
+                                            )}
+                                        </div>
+                                        <textarea 
+                                            value={editRoomDesc}
+                                            onChange={e => setEditRoomDesc(e.target.value)}
+                                            className="w-full p-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-rose-200"
+                                            rows={3}
+                                        />
+                                        <div className="flex justify-end gap-2">
+                                            <button onClick={() => setEditingRoomId(null)} className="text-xs text-zinc-500 font-bold">Cancelar</button>
+                                            <button onClick={handleSaveRoom} className="text-xs bg-zinc-900 text-white px-3 py-1 rounded-full">Guardar</button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <>
+                                        {/* Carousel */}
+                                        <div className="relative aspect-video bg-zinc-200">
+                                            {mediaList.length > 0 ? (
+                                                <>
+                                                    {currentMedia.type === MediaType.PHOTO ? (
+                                                        <img src={currentMedia.url} className="w-full h-full object-cover" alt={room} />
+                                                    ) : (
+                                                        <video src={currentMedia.url} controls className="w-full h-full object-cover" />
+                                                    )}
+                                                    
+                                                    {mediaList.length > 1 && (
+                                                        <>
+                                                            <button onClick={() => handlePrevSlide(room, mediaList.length)} className="absolute left-2 top-1/2 -translate-y-1/2 bg-black/30 text-white p-1 rounded-full hover:bg-black/50"><ChevronLeft size={16}/></button>
+                                                            <button onClick={() => handleNextSlide(room, mediaList.length)} className="absolute right-2 top-1/2 -translate-y-1/2 bg-black/30 text-white p-1 rounded-full hover:bg-black/50"><ChevronRight size={16}/></button>
+                                                            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1">
+                                                                {mediaList.map((_, idx) => (
+                                                                    <div key={idx} className={`w-1.5 h-1.5 rounded-full ${idx === currentIndex ? 'bg-white' : 'bg-white/50'}`}></div>
+                                                                ))}
+                                                            </div>
+                                                        </>
+                                                    )}
+                                                </>
+                                            ) : (
+                                                <div className="w-full h-full flex items-center justify-center text-zinc-400 text-xs">Sin fotos</div>
+                                            )}
+                                        </div>
+
+                                        <div className="p-6 pt-4">
+                                            <h4 className="font-bold text-zinc-900 text-lg mb-2">{room}</h4>
+                                            <p className="text-zinc-600 text-sm leading-relaxed min-h-[60px]">{detail.description}</p>
+                                        </div>
+                                        
+                                        {isAdmin && (
+                                            <button 
+                                                onClick={() => handleEditRoom(room, detail)}
+                                                className="absolute top-2 right-2 p-2 bg-white/80 backdrop-blur rounded-full text-zinc-600 hover:text-zinc-900 opacity-0 group-hover:opacity-100 transition-opacity z-10 shadow-sm"
+                                                title="Editar espacio"
+                                            >
+                                                <Edit2 className="w-4 h-4" />
+                                            </button>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+
+            {/* Calendar View */}
+            <div className="bg-white rounded-[2.5rem] shadow-sm border border-zinc-100 p-10 overflow-hidden">
+                <div className="flex justify-between items-center mb-8">
+                    <h3 className="font-bold text-2xl font-serif text-zinc-800 capitalize">{format(currentMonth, 'MMMM yyyy', { locale: es })}</h3>
+                    <div className="flex space-x-2 bg-zinc-50 rounded-full p-2">
+                        <button onClick={() => setCurrentMonth(addDays(currentMonth, -30))} className="px-6 py-2 rounded-full hover:bg-white hover:shadow-sm text-sm font-bold text-zinc-600 transition-all">Anterior</button>
+                        <button onClick={() => setCurrentMonth(addDays(currentMonth, 30))} className="px-6 py-2 rounded-full hover:bg-white hover:shadow-sm text-sm font-bold text-zinc-600 transition-all">Siguiente</button>
+                    </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                    <div className="min-w-[700px]">
+                        {/* Header Days */}
+                        <div className="grid grid-cols-[100px_repeat(31,1fr)] gap-1 mb-4">
+                            <div className="font-bold text-zinc-400 text-xs uppercase tracking-wider mt-auto"></div>
+                            {daysInMonth.map(d => (
+                                <div key={d.toString()} className="text-center text-xs font-bold text-zinc-400">
+                                    {format(d, 'd')}
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* Rooms Rows */}
+                        {Object.values(RoomType).map(room => (
+                            <div key={room} className="grid grid-cols-[100px_repeat(31,1fr)] gap-1 mb-4 items-center group">
+                                <div className="text-sm font-bold text-zinc-600 font-serif">{room}</div>
+                                {daysInMonth.map(d => {
+                                    const booking = getRoomStatusForDay(d, room);
+                                    let bgClass = 'bg-zinc-50 border border-zinc-100'; 
+                                    if (booking) {
+                                        if (booking.status === BookingStatus.BLOCKED) bgClass = 'bg-zinc-800 border-zinc-800'; 
+                                        else bgClass = 'bg-rose-300 border-rose-300 shadow-sm';
+                                    }
+                                    return (
+                                        <div 
+                                            key={d.toString()} 
+                                            className={`h-12 rounded-lg ${bgClass} transition-all duration-300 ${!booking && 'group-hover:bg-rose-50'}`}
+                                            title={booking ? `${booking.status}: ${booking.userName}` : 'Libre'}
+                                        />
+                                    );
+                                })}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+                <div className="mt-8 flex gap-8 text-sm text-zinc-500 font-medium">
+                    <div className="flex items-center"><div className="w-4 h-4 border border-zinc-200 bg-zinc-50 mr-3 rounded-md"></div> Libre</div>
+                    <div className="flex items-center"><div className="w-4 h-4 bg-rose-300 mr-3 rounded-md"></div> Ocupado</div>
+                    <div className="flex items-center"><div className="w-4 h-4 bg-zinc-800 mr-3 rounded-md"></div> Bloqueado</div>
                 </div>
             </div>
         </div>
