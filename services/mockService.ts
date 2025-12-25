@@ -174,6 +174,7 @@ interface IDataService {
     getUsers(): Promise<User[]>;
     addUser(user: User): Promise<void>;
     deleteUser(id: string): Promise<void>;
+    updateUser(user: Partial<User> & { id: string }): Promise<void>;
     updateUserStatus(id: string, status: UserStatus): Promise<void>;
     updateUserRole(id: string, role: UserRole): Promise<void>;
     updateUserAvatar(id: string, avatar: string): Promise<void>;
@@ -310,6 +311,14 @@ class LocalService implements IDataService {
   async getUsers() { await this.delay(); return [...this.users]; }
   async addUser(user: User) { await this.delay(); if(!user.id) user.id = this.generateId(); this.users.push(user); this.save(STORAGE_KEYS.USERS, this.users); }
   async deleteUser(id: string) { await this.delay(); this.users = this.users.filter(u => u.id !== id); this.save(STORAGE_KEYS.USERS, this.users); }
+  async updateUser(user: Partial<User> & { id: string }) {
+      await this.delay();
+      const idx = this.users.findIndex(u => u.id === user.id);
+      if(idx !== -1) {
+          this.users[idx] = { ...this.users[idx], ...user };
+          this.save(STORAGE_KEYS.USERS, this.users);
+      }
+  }
   async updateUserStatus(id: string, status: UserStatus) { await this.delay(); const u = this.users.find(x => x.id === id); if(u) { u.status = status; this.save(STORAGE_KEYS.USERS, this.users); } }
   async updateUserRole(id: string, role: UserRole) { await this.delay(); const u = this.users.find(x => x.id === id); if(u) { u.role = role; this.save(STORAGE_KEYS.USERS, this.users); } }
   async updateUserAvatar(id: string, avatar: string) { await this.delay(); const u = this.users.find(x => x.id === id); if(u) { u.avatar = avatar; this.save(STORAGE_KEYS.USERS, this.users); } }
@@ -442,6 +451,9 @@ class FirestoreDataService implements IDataService {
     }
     async deleteUser(id: string): Promise<void> {
         await deleteDoc(doc(db, 'users', id));
+    }
+    async updateUser(user: Partial<User> & { id: string }): Promise<void> {
+        await updateDoc(doc(db, 'users', user.id), user);
     }
     async updateUserStatus(id: string, status: UserStatus): Promise<void> {
         await updateDoc(doc(db, 'users', id), { status });

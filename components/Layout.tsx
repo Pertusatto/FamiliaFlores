@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
-import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera, Mail, HeartHandshake } from 'lucide-react';
+import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera, Mail, HeartHandshake, User as UserIcon, Trash2, Save } from 'lucide-react';
 import { mockService } from '../services/mockService';
 
 interface LayoutProps {
@@ -15,6 +15,10 @@ interface LayoutProps {
 export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, currentPage, onNavigate, onUserUpdate }) => {
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [logoUrl, setLogoUrl] = useState('');
+  
+  // Profile Modal State
+  const [isProfileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: '', email: '' });
 
   useEffect(() => {
       mockService.getLogoUrl().then(setLogoUrl);
@@ -25,6 +29,12 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       }, 2000); 
       return () => clearInterval(interval);
   }, [logoUrl]);
+
+  useEffect(() => {
+      if (user) {
+          setProfileForm({ name: user.name, email: user.email });
+      }
+  }, [user]);
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -48,6 +58,28 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       if(user) {
           await mockService.toggleNewsletterSubscription(user.id);
           if (onUserUpdate) onUserUpdate({ ...user, newsletterSubscribed: !user.newsletterSubscribed });
+      }
+  };
+
+  const handleSaveProfile = async () => {
+      if (!user) return;
+      await mockService.updateUser({
+          id: user.id,
+          name: profileForm.name,
+          email: profileForm.email
+      });
+      if (onUserUpdate) {
+          onUserUpdate({ ...user, name: profileForm.name, email: profileForm.email });
+      }
+      setProfileModalOpen(false);
+  };
+
+  const handleDeleteAccount = async () => {
+      if (!user) return;
+      if (window.confirm("¿Estás seguro de que quieres eliminar tu cuenta permanentemente? Esta acción no se puede deshacer.")) {
+          await mockService.deleteUser(user.id);
+          setProfileModalOpen(false);
+          onLogout();
       }
   };
 
@@ -127,11 +159,23 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
 
         {/* User Profile */}
         <div className="px-6 py-6">
-          <div className="flex items-center space-x-4 bg-zinc-50 p-4 rounded-3xl border border-zinc-100 relative group/profile">
-            <div className="relative">
-                <img src={user.avatar} alt="Profile" className="w-12 h-12 rounded-full border-2 border-white shadow-sm object-cover" />
-                {/* User Edit Avatar Button */}
-                <label className="absolute inset-0 flex items-center justify-center bg-black/40 text-white rounded-full opacity-0 group-hover/profile:opacity-100 cursor-pointer transition-opacity">
+          <div className="relative group/profile">
+              <div 
+                className="flex items-center space-x-4 bg-zinc-50 p-4 rounded-3xl border border-zinc-100 cursor-pointer hover:bg-zinc-100 transition-colors"
+                onClick={() => setProfileModalOpen(true)}
+              >
+                <div className="relative">
+                    <img src={user.avatar} alt="Profile" className="w-12 h-12 rounded-full border-2 border-white shadow-sm object-cover" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-zinc-900 font-serif truncate">{user.name}</p>
+                  <p className="text-xs text-rose-600 font-bold uppercase tracking-widest">{user.role.toLowerCase()}</p>
+                </div>
+                <Settings className="w-4 h-4 text-zinc-300 group-hover/profile:text-zinc-500 transition-colors"/>
+              </div>
+              
+              {/* Quick Avatar Edit Button (Hover only) */}
+              <label className="absolute top-4 left-4 w-12 h-12 flex items-center justify-center bg-black/40 text-white rounded-full opacity-0 group-hover/profile:opacity-100 cursor-pointer transition-opacity z-10" onClick={e => e.stopPropagation()}>
                     <Camera size={16} />
                     <input 
                         type="file" 
@@ -139,13 +183,9 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
                         accept="image/*" 
                         onChange={handleAvatarUpload}
                     />
-                </label>
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-zinc-900 font-serif truncate">{user.name}</p>
-              <p className="text-xs text-rose-600 font-bold uppercase tracking-widest">{user.role.toLowerCase()}</p>
-            </div>
+              </label>
           </div>
+
           {/* Newsletter Toggle */}
           {user.role !== UserRole.VISITANTE && (
               <div className="mt-4 px-2 flex items-center justify-between">
@@ -193,6 +233,58 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
           {children}
         </div>
       </main>
+
+      {/* Profile Modal */}
+      {isProfileModalOpen && (
+          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-[2.5rem] p-10 max-w-md w-full shadow-2xl">
+                  <div className="flex justify-between items-center mb-8">
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">Mi Perfil</h3>
+                      <button onClick={() => setProfileModalOpen(false)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X className="w-5 h-5"/></button>
+                  </div>
+                  
+                  <div className="space-y-6">
+                      <div className="flex justify-center mb-6">
+                          <div className="relative">
+                              <img src={user.avatar} className="w-24 h-24 rounded-full object-cover border-4 border-white shadow-lg"/>
+                              <label className="absolute bottom-0 right-0 bg-stone-900 text-white p-2 rounded-full cursor-pointer hover:scale-110 transition-transform shadow-md">
+                                  <Camera size={14}/>
+                                  <input type="file" className="hidden" accept="image/*" onChange={handleAvatarUpload}/>
+                              </label>
+                          </div>
+                      </div>
+
+                      <div>
+                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Nombre</label>
+                          <input 
+                              value={profileForm.name} 
+                              onChange={e => setProfileForm({...profileForm, name: e.target.value})}
+                              className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 outline-none font-bold text-stone-800"
+                          />
+                      </div>
+                      <div>
+                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Correo</label>
+                          <input 
+                              value={profileForm.email} 
+                              onChange={e => setProfileForm({...profileForm, email: e.target.value})}
+                              className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 outline-none text-stone-600"
+                          />
+                      </div>
+
+                      <button onClick={handleSaveProfile} className="w-full py-4 bg-stone-900 text-white rounded-2xl font-bold shadow-lg hover:bg-black transition-colors flex justify-center items-center">
+                          <Save className="w-4 h-4 mr-2"/> Guardar Cambios
+                      </button>
+
+                      <div className="pt-6 border-t border-stone-100 mt-6">
+                          <h4 className="text-xs font-bold text-red-400 uppercase tracking-widest mb-4">Zona de Peligro</h4>
+                          <button onClick={handleDeleteAccount} className="w-full py-3 border border-red-200 text-red-500 rounded-2xl font-bold hover:bg-red-50 transition-colors flex justify-center items-center">
+                              <Trash2 className="w-4 h-4 mr-2"/> Eliminar Cuenta
+                          </button>
+                      </div>
+                  </div>
+              </div>
+          </div>
+      )}
 
       {/* Overlay for mobile sidebar */}
       {isSidebarOpen && (

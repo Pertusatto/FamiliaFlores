@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { mockService } from '../services/mockService';
 import { UserRole, UserStatus, User, ContactMessage } from '../types';
-import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye, MessageSquare } from 'lucide-react';
+import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye, MessageSquare, Edit2, Save } from 'lucide-react';
 
 export const Admin: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
@@ -15,6 +15,10 @@ export const Admin: React.FC = () => {
   });
   const [searchTerm, setSearchTerm] = useState('');
   
+  // Edit User State
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editForm, setEditForm] = useState<{name: string, role: UserRole}>({ name: '', role: UserRole.FAMILIA });
+
   // Newsletter State
   const [newsletterStatus, setNewsletterStatus] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
@@ -77,6 +81,22 @@ export const Admin: React.FC = () => {
       refreshData();
       setIsCreating(false);
       setNewUser({ name: '', email: '', role: UserRole.FAMILIA });
+  };
+
+  const handleEditUser = (user: User) => {
+      setEditingUser(user);
+      setEditForm({ name: user.name, role: user.role });
+  };
+
+  const handleSaveEditUser = async () => {
+      if(!editingUser || !editForm.name) return;
+      await mockService.updateUser({
+          id: editingUser.id,
+          name: editForm.name,
+          role: editForm.role
+      });
+      setEditingUser(null);
+      refreshData();
   };
 
   const handleGeneratePreview = () => {
@@ -336,6 +356,13 @@ export const Admin: React.FC = () => {
                                             ) : (
                                                 <>
                                                     <button 
+                                                        onClick={() => handleEditUser(u)} 
+                                                        className="p-2 text-stone-400 hover:text-zinc-800 hover:bg-zinc-50 rounded-full transition-colors"
+                                                        title="Editar Usuario"
+                                                    >
+                                                        <Edit2 className="w-5 h-5" />
+                                                    </button>
+                                                    <button 
                                                         onClick={() => handleToggleStatus(u.id, u.status)} 
                                                         className={`p-2 rounded-full transition-colors ${u.status === UserStatus.ACTIVE ? 'text-stone-400 hover:text-orange-600 hover:bg-orange-50' : 'text-stone-400 hover:text-emerald-600 hover:bg-emerald-50'}`}
                                                         title={u.status === UserStatus.ACTIVE ? "Suspender Acceso" : "Activar Acceso"}
@@ -421,6 +448,48 @@ export const Admin: React.FC = () => {
                           <button type="submit" className="flex-1 py-4 bg-stone-900 text-white rounded-2xl font-bold shadow-lg hover:bg-black transition-colors">Crear</button>
                       </div>
                   </form>
+              </div>
+          </div>
+      )}
+
+      {/* Edit User Modal */}
+      {editingUser && (
+          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-[2.5rem] p-10 max-w-md w-full shadow-2xl">
+                  <div className="flex justify-between items-center mb-8">
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">Editar Usuario</h3>
+                      <button onClick={() => setEditingUser(null)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X className="w-5 h-5"/></button>
+                  </div>
+                  <div className="space-y-6">
+                      <div>
+                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Nombre Completo</label>
+                          <input 
+                              required
+                              value={editForm.name}
+                              onChange={e => setEditForm({...editForm, name: e.target.value})}
+                              className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 outline-none"
+                          />
+                      </div>
+                      <div>
+                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Rol</label>
+                          <div className="grid grid-cols-2 gap-2">
+                              {Object.values(UserRole).map(role => (
+                                  <button
+                                    key={role}
+                                    type="button"
+                                    onClick={() => setEditForm({...editForm, role})}
+                                    className={`py-3 rounded-xl text-xs font-bold uppercase transition-all ${editForm.role === role ? 'bg-stone-800 text-white shadow-md' : 'bg-stone-50 text-stone-500 hover:bg-stone-100'}`}
+                                  >
+                                      {role}
+                                  </button>
+                              ))}
+                          </div>
+                      </div>
+                      <div className="pt-4 flex gap-4">
+                          <button onClick={() => setEditingUser(null)} className="flex-1 py-4 text-stone-500 font-bold hover:text-stone-800">Cancelar</button>
+                          <button onClick={handleSaveEditUser} className="flex-1 py-4 bg-stone-900 text-white rounded-2xl font-bold shadow-lg hover:bg-black transition-colors">Guardar</button>
+                      </div>
+                  </div>
               </div>
           </div>
       )}
