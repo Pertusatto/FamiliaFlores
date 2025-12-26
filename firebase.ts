@@ -1,16 +1,17 @@
+
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
-// TODO: Replace with your project's config from Firebase Console
+// Your web app's Firebase configuration
 const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT_ID.appspot.com",
-  messagingSenderId: "SENDER_ID",
-  appId: "APP_ID"
+  apiKey: "AIzaSyDcVmy1wRqK_l4ofGSgyyxp1BL94soEYOI",
+  authDomain: "familia-flores-482021.firebaseapp.com",
+  projectId: "familia-flores-482021",
+  storageBucket: "familia-flores-482021.firebasestorage.app",
+  messagingSenderId: "283258575148",
+  appId: "1:283258575148:web:344b3c3f2a9c813bd7f489"
 };
 
 const app = initializeApp(firebaseConfig);

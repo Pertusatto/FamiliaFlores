@@ -1,9 +1,10 @@
+
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import * as d3 from 'd3';
 import { mockService } from '../services/mockService';
 import { TreeMember, MediaItem, MediaType, HistoricalEvent, EventType, Post, MediaFolder, FolderCategory } from '../types';
 import { GoogleGenAI } from '@google/genai';
-import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon, Calendar, MapPin, Users, ZoomIn, ZoomOut, ChevronRight, Clock, GitBranch, Search, MessageSquare, Sparkles, Send, Video, FileText, Camera, Trash2, Link as LinkIcon, Upload, Loader2, Baby, Paperclip } from 'lucide-react';
+import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon, Calendar, MapPin, Users, ZoomIn, ZoomOut, ChevronRight, ChevronLeft, Clock, GitBranch, Search, MessageSquare, Sparkles, Send, Video, FileText, Camera, Trash2, Link as LinkIcon, Upload, Loader2, Baby, Paperclip } from 'lucide-react';
 
 export const Genealogy: React.FC = () => {
   const [viewMode, setViewMode] = useState<'TREE' | 'TIMELINE'>('TREE');
@@ -30,6 +31,7 @@ export const Genealogy: React.FC = () => {
 
   // -- Member Detail View State --
   const [activeTab, setActiveTab] = useState<'PROFILE' | 'GALLERY'>('PROFILE');
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   // -- Timeline State --
   const [showVelezHistory, setShowVelezHistory] = useState(false);
@@ -62,6 +64,14 @@ export const Genealogy: React.FC = () => {
       }
   }, [isEditing, allMedia, members]);
 
+  // Reset states when selection changes
+  useEffect(() => {
+      if(selectedMemberId) {
+          setActiveTab('PROFILE');
+          setLightboxIndex(null);
+      }
+  }, [selectedMemberId]);
+
   const refreshData = async () => {
     const mems = await mockService.getTreeMembers();
     const history = await mockService.getHistoricalEvents();
@@ -79,11 +89,6 @@ export const Genealogy: React.FC = () => {
       drawTree();
     }
   }, [members, viewMode]);
-
-  useEffect(() => {
-      // Reset tab when selection changes
-      if(selectedMemberId) setActiveTab('PROFILE');
-  }, [selectedMemberId]);
 
   const selectedMember = useMemo(() => 
     members.find(m => m.id === selectedMemberId), 
@@ -1211,8 +1216,12 @@ export const Genealogy: React.FC = () => {
                                                 <h4 className="font-bold text-zinc-900 mb-3 flex items-center uppercase text-xs tracking-widest"><Camera className="w-4 h-4 mr-2 text-rose-500"/> Multimedia</h4>
                                                 {taggedMedia.length > 0 ? (
                                                     <div className="grid grid-cols-3 gap-2">
-                                                        {taggedMedia.map(m => (
-                                                            <div key={m.id} className="aspect-square bg-zinc-100 rounded-lg overflow-hidden relative group">
+                                                        {taggedMedia.map((m, i) => (
+                                                            <div 
+                                                              key={m.id} 
+                                                              onClick={() => setLightboxIndex(i)}
+                                                              className="aspect-square bg-zinc-100 rounded-lg overflow-hidden relative group cursor-pointer hover:opacity-90"
+                                                            >
                                                                 {m.type === MediaType.PHOTO ? (
                                                                     <img src={m.url} className="w-full h-full object-cover"/>
                                                                 ) : (
@@ -1242,6 +1251,88 @@ export const Genealogy: React.FC = () => {
                                            </div>
                                        </div>
                                    )}
+                                   
+                                    {/* --- LIGHTBOX CAROUSEL --- */}
+                                    {activeTab === 'GALLERY' && lightboxIndex !== null && taggedMedia.length > 0 && (
+                                        <div className="fixed inset-0 z-[60] bg-stone-900/95 backdrop-blur-md flex flex-col items-center justify-center p-6" onClick={(e) => { e.stopPropagation(); setLightboxIndex(null); }}>
+                                            
+                                            {/* Navigation Controls */}
+                                            <button 
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setLightboxIndex((prev) => (prev! - 1 + taggedMedia.length) % taggedMedia.length);
+                                                }}
+                                                className="absolute left-4 lg:left-10 text-white/50 hover:text-white p-4 transition-colors z-[70] hidden md:block"
+                                            >
+                                                <ChevronLeft size={48}/>
+                                            </button>
+
+                                            <button 
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setLightboxIndex((prev) => (prev! + 1) % taggedMedia.length);
+                                                }}
+                                                className="absolute right-4 lg:right-10 text-white/50 hover:text-white p-4 transition-colors z-[70] hidden md:block"
+                                            >
+                                                <ChevronRight size={48}/>
+                                            </button>
+
+                                            <button 
+                                                onClick={() => setLightboxIndex(null)} 
+                                                className="absolute top-4 right-4 p-3 bg-white/10 hover:bg-white/20 rounded-full text-white transition-colors z-[70]"
+                                            >
+                                                <X size={24}/>
+                                            </button>
+                                            
+                                            {/* Media Content */}
+                                            <div 
+                                                className="max-h-[85vh] max-w-5xl w-full flex flex-col items-center justify-center relative" 
+                                                onClick={e => e.stopPropagation()}
+                                            >
+                                                {(() => {
+                                                    const item = taggedMedia[lightboxIndex];
+                                                    return (
+                                                        <>
+                                                            <div className="flex-1 flex items-center justify-center w-full min-h-[50vh]">
+                                                                {item.type === MediaType.PHOTO && (
+                                                                    <img src={item.url} className="max-h-[70vh] max-w-full object-contain rounded-lg shadow-2xl" alt={item.title}/>
+                                                                )}
+                                                                {item.type === MediaType.VIDEO && (
+                                                                    <video controls src={item.url} className="max-h-[70vh] max-w-full rounded-lg shadow-2xl bg-black"/>
+                                                                )}
+                                                                {item.type === MediaType.DOCUMENT && (
+                                                                     <div className="bg-white p-12 rounded-3xl text-center">
+                                                                         <FileText className="w-20 h-20 text-rose-400 mx-auto mb-4"/>
+                                                                         <h3 className="text-xl font-bold mb-4">{item.title}</h3>
+                                                                         <a href={item.url} target="_blank" rel="noreferrer" className="inline-block px-6 py-3 bg-zinc-900 text-white rounded-full text-sm font-bold">
+                                                                             Abrir Documento
+                                                                         </a>
+                                                                     </div>
+                                                                )}
+                                                            </div>
+                                                            <div className="mt-6 text-center text-white max-w-2xl">
+                                                                <p className="text-lg font-bold font-serif mb-2">{item.title}</p>
+                                                                {item.description && <p className="text-sm text-white/70 italic">{item.description}</p>}
+                                                                <p className="text-xs text-white/40 mt-2 uppercase tracking-widest">
+                                                                    {lightboxIndex + 1} / {taggedMedia.length}
+                                                                </p>
+                                                            </div>
+
+                                                            {/* Mobile Nav (Bottom) */}
+                                                            <div className="flex md:hidden gap-8 mt-6">
+                                                                <button onClick={(e) => { e.stopPropagation(); setLightboxIndex((prev) => (prev! - 1 + taggedMedia.length) % taggedMedia.length); }} className="p-3 bg-white/10 rounded-full text-white">
+                                                                    <ChevronLeft/>
+                                                                </button>
+                                                                <button onClick={(e) => { e.stopPropagation(); setLightboxIndex((prev) => (prev! + 1) % taggedMedia.length); }} className="p-3 bg-white/10 rounded-full text-white">
+                                                                    <ChevronRight/>
+                                                                </button>
+                                                            </div>
+                                                        </>
+                                                    );
+                                                })()}
+                                            </div>
+                                        </div>
+                                    )}
                                </div>
                            </div>
                        );

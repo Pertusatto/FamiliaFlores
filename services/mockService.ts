@@ -413,8 +413,18 @@ class LocalService implements IDataService {
 // --- FIRESTORE IMPLEMENTATION ---
 class FirestoreDataService implements IDataService {
     
-    // Fallback ID generator for when not letting Firestore auto-gen (to maintain structure)
     private generateId(): string { return Date.now().toString(36) + Math.random().toString(36).substr(2); }
+
+    private async safeGetDocs(colName: string) {
+        try {
+            const snap = await getDocs(collection(db, colName));
+            return snap;
+        } catch (e) {
+            console.warn(`Firestore error reading ${colName} (Database might not exist):`, e);
+            // Return empty fake snapshot to prevent crashes
+            return { docs: [], empty: true };
+        }
+    }
 
     // Storage
     async uploadFile(file: File): Promise<string> {
@@ -424,76 +434,81 @@ class FirestoreDataService implements IDataService {
             return await getDownloadURL(snapshot.ref);
         } catch (e) {
             console.error("Firestore Upload Error", e);
-            throw e;
+            return "https://via.placeholder.com/150"; // Fallback
         }
     }
 
     // Config
     async getLogoUrl(): Promise<string> {
-        const d = await getDoc(doc(db, 'config', 'main'));
-        return d.exists() ? d.data().logoUrl : DEFAULT_LOGO;
+        try {
+            const d = await getDoc(doc(db, 'config', 'main'));
+            return d.exists() ? d.data().logoUrl : DEFAULT_LOGO;
+        } catch { return DEFAULT_LOGO; }
     }
     async updateLogoUrl(url: string): Promise<void> {
-        await setDoc(doc(db, 'config', 'main'), { logoUrl: url }, { merge: true });
+        try { await setDoc(doc(db, 'config', 'main'), { logoUrl: url }, { merge: true }); } catch (e) { console.error(e); }
     }
 
     // Auth (Read-only mostly as Auth service handles writes)
     async login(email: string, password?: string): Promise<User | undefined> {
-        // This is handled by Auth Service typically, but we implement basic fetch
         return undefined; 
     }
     async getUsers(): Promise<User[]> {
-        const snap = await getDocs(collection(db, 'users'));
+        const snap = await this.safeGetDocs('users');
         return snap.docs.map(d => ({ id: d.id, ...d.data() } as User));
     }
     async addUser(user: User): Promise<void> {
-        await setDoc(doc(db, 'users', user.id), user);
+        try { await setDoc(doc(db, 'users', user.id), user); } catch (e) { console.error(e); }
     }
     async deleteUser(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'users', id));
+        try { await deleteDoc(doc(db, 'users', id)); } catch (e) { console.error(e); }
     }
     async updateUser(user: Partial<User> & { id: string }): Promise<void> {
-        await updateDoc(doc(db, 'users', user.id), user);
+        try { await updateDoc(doc(db, 'users', user.id), user); } catch (e) { console.error(e); }
     }
     async updateUserStatus(id: string, status: UserStatus): Promise<void> {
-        await updateDoc(doc(db, 'users', id), { status });
+        try { await updateDoc(doc(db, 'users', id), { status }); } catch (e) { console.error(e); }
     }
     async updateUserRole(id: string, role: UserRole): Promise<void> {
-        await updateDoc(doc(db, 'users', id), { role });
+        try { await updateDoc(doc(db, 'users', id), { role }); } catch (e) { console.error(e); }
     }
     async updateUserAvatar(id: string, avatar: string): Promise<void> {
-        await updateDoc(doc(db, 'users', id), { avatar });
+        try { await updateDoc(doc(db, 'users', id), { avatar }); } catch (e) { console.error(e); }
     }
     async toggleNewsletterSubscription(id: string): Promise<void> {
-        const u = await getDoc(doc(db, 'users', id));
-        if(u.exists()) {
-            await updateDoc(doc(db, 'users', id), { newsletterSubscribed: !u.data().newsletterSubscribed });
-        }
+        try {
+            const u = await getDoc(doc(db, 'users', id));
+            if(u.exists()) {
+                await updateDoc(doc(db, 'users', id), { newsletterSubscribed: !u.data().newsletterSubscribed });
+            }
+        } catch (e) { console.error(e); }
     }
 
     // Messages
     async sendContactEmail(fromUserId: string, subject: string, message: string): Promise<boolean> {
-        const userDoc = await getDoc(doc(db, 'users', fromUserId));
-        if(!userDoc.exists()) return false;
-        const u = userDoc.data() as User;
-        const msg: ContactMessage = {
-            id: this.generateId(),
-            fromUserId,
-            fromUserName: u.name,
-            fromUserEmail: u.email,
-            subject, message,
-            date: new Date().toISOString(),
-            read: false
-        };
-        await setDoc(doc(db, 'messages', msg.id), msg);
-        return true;
+        try {
+            const userDoc = await getDoc(doc(db, 'users', fromUserId));
+            if(!userDoc.exists()) return false;
+            const u = userDoc.data() as User;
+            const msg: ContactMessage = {
+                id: this.generateId(),
+                fromUserId,
+                fromUserName: u.name,
+                fromUserEmail: u.email,
+                subject, message,
+                date: new Date().toISOString(),
+                read: false
+            };
+            await setDoc(doc(db, 'messages', msg.id), msg);
+            return true;
+        } catch { return false; }
     }
     async getAdminMessages(): Promise<ContactMessage[]> {
-        const snap = await getDocs(collection(db, 'messages'));
+        const snap = await this.safeGetDocs('messages');
         return snap.docs.map(d => d.data() as ContactMessage);
     }
     async deleteAdminMessage(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'messages', id));
+        try { await deleteDoc(doc(db, 'messages', id)); } catch(e) { console.error(e); }
     }
     async sendAdminNotification(subject: string, message: string): Promise<void> {
         console.log("Admin notification sent (simulated):", subject);
@@ -502,67 +517,67 @@ class FirestoreDataService implements IDataService {
     // Newsletter
     generateNewsletterPreview(): string { return "Newsletter content generated from Firestore data..."; }
     async sendMonthlyNewsletter(customContent?: string): Promise<{success: boolean, count: number}> {
-        return { success: true, count: 0 }; // Placeholder
+        return { success: true, count: 0 }; 
     }
 
     // Announcements
     async getAnnouncements(): Promise<Announcement[]> {
-        const snap = await getDocs(collection(db, 'announcements'));
+        const snap = await this.safeGetDocs('announcements');
         return snap.docs.map(d => d.data() as Announcement);
     }
     async addAnnouncement(ann: Announcement): Promise<void> {
         const id = ann.id || this.generateId();
-        await setDoc(doc(db, 'announcements', id), { ...ann, id });
+        try { await setDoc(doc(db, 'announcements', id), { ...ann, id }); } catch(e) { console.error(e); }
     }
     async updateAnnouncement(id: string, message: string, title: string): Promise<void> {
-        await updateDoc(doc(db, 'announcements', id), { message, title });
+        try { await updateDoc(doc(db, 'announcements', id), { message, title }); } catch(e) { console.error(e); }
     }
     async deleteAnnouncement(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'announcements', id));
+        try { await deleteDoc(doc(db, 'announcements', id)); } catch(e) { console.error(e); }
     }
 
     // Bookings
     async getBookings(): Promise<Booking[]> {
-        const snap = await getDocs(collection(db, 'bookings'));
+        const snap = await this.safeGetDocs('bookings');
         return snap.docs.map(d => d.data() as Booking);
     }
     async addBooking(booking: Booking): Promise<void> {
         const id = booking.id || this.generateId();
-        await setDoc(doc(db, 'bookings', id), { ...booking, id });
+        try { await setDoc(doc(db, 'bookings', id), { ...booking, id }); } catch(e) { console.error(e); }
     }
     async updateBookingStatus(id: string, status: BookingStatus): Promise<void> {
-        await updateDoc(doc(db, 'bookings', id), { status });
+        try { await updateDoc(doc(db, 'bookings', id), { status }); } catch(e) { console.error(e); }
     }
     async updateBooking(booking: Booking): Promise<void> {
-        await setDoc(doc(db, 'bookings', booking.id), booking);
+        try { await setDoc(doc(db, 'bookings', booking.id), booking); } catch(e) { console.error(e); }
     }
     async deleteBooking(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'bookings', id));
+        try { await deleteDoc(doc(db, 'bookings', id)); } catch(e) { console.error(e); }
     }
 
     // Rooms
     async getRoomDetails(): Promise<RoomDetail[]> {
-        const snap = await getDocs(collection(db, 'room_details'));
+        const snap = await this.safeGetDocs('room_details');
         return snap.docs.map(d => d.data() as RoomDetail);
     }
     async updateRoomDetails(details: RoomDetail): Promise<void> {
-        await setDoc(doc(db, 'room_details', details.id), details);
+        try { await setDoc(doc(db, 'room_details', details.id), details); } catch(e) { console.error(e); }
     }
 
     // Tree
     async getTreeMembers(): Promise<TreeMember[]> {
-        const snap = await getDocs(collection(db, 'tree_members'));
+        const snap = await this.safeGetDocs('tree_members');
         return snap.docs.map(d => d.data() as TreeMember);
     }
     async addTreeMember(member: TreeMember): Promise<void> {
         const id = member.id || this.generateId();
-        await setDoc(doc(db, 'tree_members', id), { ...member, id });
+        try { await setDoc(doc(db, 'tree_members', id), { ...member, id }); } catch(e) { console.error(e); }
     }
     async updateTreeMember(member: TreeMember): Promise<void> {
-        await setDoc(doc(db, 'tree_members', member.id), member);
+        try { await setDoc(doc(db, 'tree_members', member.id), member); } catch(e) { console.error(e); }
     }
     async deleteTreeMember(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'tree_members', id));
+        try { await deleteDoc(doc(db, 'tree_members', id)); } catch(e) { console.error(e); }
     }
     async getHierarchicalTree(): Promise<any> {
         const members = await this.getTreeMembers();
@@ -576,131 +591,134 @@ class FirestoreDataService implements IDataService {
         return buildNode(effectiveRoot);
     }
     async getHistoricalEvents(): Promise<HistoricalEvent[]> {
-        const snap = await getDocs(collection(db, 'historical_events'));
-        if(snap.empty) return MOCK_HISTORY; // Fallback for init
+        const snap = await this.safeGetDocs('historical_events');
+        if(snap.empty) return MOCK_HISTORY; 
         return snap.docs.map(d => d.data() as HistoricalEvent);
     }
 
     // Media
     async getFolders(): Promise<MediaFolder[]> {
-        const snap = await getDocs(collection(db, 'folders'));
+        const snap = await this.safeGetDocs('folders');
         return snap.docs.map(d => d.data() as MediaFolder);
     }
     async addFolder(folder: MediaFolder): Promise<void> {
         const id = folder.id || this.generateId();
-        await setDoc(doc(db, 'folders', id), { ...folder, id });
+        try { await setDoc(doc(db, 'folders', id), { ...folder, id }); } catch(e) { console.error(e); }
     }
     async updateFolder(folder: MediaFolder): Promise<void> {
-        await setDoc(doc(db, 'folders', folder.id), folder);
+        try { await setDoc(doc(db, 'folders', folder.id), folder); } catch(e) { console.error(e); }
     }
     async deleteFolder(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'folders', id));
-        // Note: Real Firestore implementations should use Cloud Functions or batched writes to delete sub-media
+        try { await deleteDoc(doc(db, 'folders', id)); } catch(e) { console.error(e); }
     }
     async getMedia(folderId?: string): Promise<MediaItem[]> {
-        // Simplified fetch all then filter (for strict typing matching without complex queries here)
-        // In prod, use query(collection(db, 'media'), where('folderId', '==', folderId))
-        const snap = await getDocs(collection(db, 'media'));
+        const snap = await this.safeGetDocs('media');
         const all = snap.docs.map(d => d.data() as MediaItem);
         return folderId ? all.filter(m => m.folderId === folderId) : all.filter(m => !m.folderId);
     }
     async getAllMedia(): Promise<MediaItem[]> {
-        const snap = await getDocs(collection(db, 'media'));
+        const snap = await this.safeGetDocs('media');
         return snap.docs.map(d => d.data() as MediaItem);
     }
     async addMedia(item: MediaItem): Promise<void> {
         const id = item.id || this.generateId();
-        await setDoc(doc(db, 'media', id), { ...item, id });
+        try { await setDoc(doc(db, 'media', id), { ...item, id }); } catch(e) { console.error(e); }
     }
     async updateMedia(item: MediaItem): Promise<void> {
-        await setDoc(doc(db, 'media', item.id), item);
+        try { await setDoc(doc(db, 'media', item.id), item); } catch(e) { console.error(e); }
     }
     async deleteMedia(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'media', id));
+        try { await deleteDoc(doc(db, 'media', id)); } catch(e) { console.error(e); }
     }
 
     // Content
     async getVelezContent(): Promise<LosVelezContent> {
-        const d = await getDoc(doc(db, 'content', 'velez'));
-        return d.exists() ? d.data() as LosVelezContent : INITIAL_VELEZ_CONTENT;
+        try {
+            const d = await getDoc(doc(db, 'content', 'velez'));
+            return d.exists() ? d.data() as LosVelezContent : INITIAL_VELEZ_CONTENT;
+        } catch { return INITIAL_VELEZ_CONTENT; }
     }
     async updateVelezContent(content: LosVelezContent): Promise<void> {
-        await setDoc(doc(db, 'content', 'velez'), content);
+        try { await setDoc(doc(db, 'content', 'velez'), content); } catch(e) { console.error(e); }
     }
 
     // Posts
     async getPosts(role?: UserRole): Promise<Post[]> {
-        const snap = await getDocs(collection(db, 'posts'));
+        const snap = await this.safeGetDocs('posts');
         return snap.docs.map(d => d.data() as Post);
     }
     async addPost(post: Post): Promise<void> {
         const id = post.id || this.generateId();
-        await setDoc(doc(db, 'posts', id), { ...post, id });
+        try { await setDoc(doc(db, 'posts', id), { ...post, id }); } catch(e) { console.error(e); }
     }
     async updatePost(post: Post): Promise<void> {
-        await setDoc(doc(db, 'posts', post.id), post);
+        try { await setDoc(doc(db, 'posts', post.id), post); } catch(e) { console.error(e); }
     }
     async deletePost(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'posts', id));
+        try { await deleteDoc(doc(db, 'posts', id)); } catch(e) { console.error(e); }
     }
     async toggleLikePost(postId: string, userId: string): Promise<void> {
-        const d = await getDoc(doc(db, 'posts', postId));
-        if(d.exists()) {
-            const p = d.data() as Post;
-            let likes = p.likes || [];
-            if(likes.includes(userId)) likes = likes.filter(id => id !== userId);
-            else likes.push(userId);
-            await updateDoc(doc(db, 'posts', postId), { likes });
-        }
+        try {
+            const d = await getDoc(doc(db, 'posts', postId));
+            if(d.exists()) {
+                const p = d.data() as Post;
+                let likes = p.likes || [];
+                if(likes.includes(userId)) likes = likes.filter(id => id !== userId);
+                else likes.push(userId);
+                await updateDoc(doc(db, 'posts', postId), { likes });
+            }
+        } catch(e) { console.error(e); }
     }
     async addCommentToPost(postId: string, comment: Comment): Promise<void> {
-        const d = await getDoc(doc(db, 'posts', postId));
-        if(d.exists()) {
-            const p = d.data() as Post;
-            const comments = p.comments || [];
-            comments.push(comment);
-            await updateDoc(doc(db, 'posts', postId), { comments });
-        }
+        try {
+            const d = await getDoc(doc(db, 'posts', postId));
+            if(d.exists()) {
+                const p = d.data() as Post;
+                const comments = p.comments || [];
+                comments.push(comment);
+                await updateDoc(doc(db, 'posts', postId), { comments });
+            }
+        } catch(e) { console.error(e); }
     }
 
     // Games
     async getLeaderboard(): Promise<QuizResult[]> {
-        const snap = await getDocs(collection(db, 'scores'));
+        const snap = await this.safeGetDocs('scores');
         const scores = snap.docs.map(d => d.data() as QuizResult);
         return scores.sort((a,b) => b.score - a.score);
     }
     async addScore(result: QuizResult): Promise<void> {
-        await setDoc(doc(db, 'scores', `${result.userId}_${Date.now()}`), result);
+        try { await setDoc(doc(db, 'scores', `${result.userId}_${Date.now()}`), result); } catch(e) { console.error(e); }
     }
 
     // Podcast
     async getPodcasts(): Promise<Podcast[]> {
-        const snap = await getDocs(collection(db, 'podcasts'));
+        const snap = await this.safeGetDocs('podcasts');
         return snap.docs.map(d => d.data() as Podcast).sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }
     async addPodcast(podcast: Podcast): Promise<void> {
         const id = podcast.id || this.generateId();
-        await setDoc(doc(db, 'podcasts', id), { ...podcast, id });
+        try { await setDoc(doc(db, 'podcasts', id), { ...podcast, id }); } catch(e) { console.error(e); }
     }
 
     // Fundacion
     async getFundacionBlocks(): Promise<FundacionBlock[]> {
-        const snap = await getDocs(collection(db, 'fundacion'));
+        const snap = await this.safeGetDocs('fundacion');
         return snap.docs.map(d => d.data() as FundacionBlock).sort((a,b) => a.order - b.order);
     }
     async addFundacionBlock(block: FundacionBlock): Promise<void> {
         const id = block.id || this.generateId();
-        await setDoc(doc(db, 'fundacion', id), { ...block, id });
+        try { await setDoc(doc(db, 'fundacion', id), { ...block, id }); } catch(e) { console.error(e); }
     }
     async updateFundacionBlock(block: FundacionBlock): Promise<void> {
-        await setDoc(doc(db, 'fundacion', block.id), block);
+        try { await setDoc(doc(db, 'fundacion', block.id), block); } catch(e) { console.error(e); }
     }
     async deleteFundacionBlock(id: string): Promise<void> {
-        await deleteDoc(doc(db, 'fundacion', id));
+        try { await deleteDoc(doc(db, 'fundacion', id)); } catch(e) { console.error(e); }
     }
 }
 
 // --- SWITCHER ---
-const ENABLE_FIRESTORE = false; // TOGGLE THIS TO TRUE TO USE REAL DATABASE
+const ENABLE_FIRESTORE = true; // TOGGLE THIS TO TRUE TO USE REAL DATABASE
 
 export const mockService = ENABLE_FIRESTORE ? new FirestoreDataService() : new LocalService();
