@@ -1,13 +1,12 @@
-
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import * as d3 from 'd3';
 import { mockService } from '../services/mockService';
 import { TreeMember, MediaItem, MediaType, HistoricalEvent, EventType, Post, MediaFolder, FolderCategory } from '../types';
 import { GoogleGenAI } from '@google/genai';
-import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon, Calendar, MapPin, Users, ZoomIn, ZoomOut, ChevronRight, ChevronLeft, Clock, GitBranch, Search, MessageSquare, Sparkles, Send, Video, FileText, Camera, Trash2, Link as LinkIcon, Upload, Loader2, Baby, Paperclip } from 'lucide-react';
+import { Plus, Edit2, X, Save, UserPlus, Heart, Image as ImageIcon, Calendar, MapPin, Users, ZoomIn, ZoomOut, ChevronRight, ChevronLeft, Clock, GitBranch, Search, MessageSquare, Sparkles, Send, Video, FileText, Camera, Trash2, Link as LinkIcon, Upload, Loader2, Baby, Paperclip, ArrowUp, ArrowDown, Filter, List, PlayCircle, RefreshCw } from 'lucide-react';
 
 export const Genealogy: React.FC = () => {
-  const [viewMode, setViewMode] = useState<'TREE' | 'TIMELINE'>('TREE');
+  const [viewMode, setViewMode] = useState<'TREE' | 'TIMELINE' | 'DIRECTORY'>('TREE');
   
   // -- Tree State --
   const svgRef = useRef<SVGSVGElement>(null);
@@ -27,11 +26,17 @@ export const Genealogy: React.FC = () => {
   const [allMedia, setAllMedia] = useState<MediaItem[]>([]);
   const [allPosts, setAllPosts] = useState<Post[]>([]);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
-  const [editorMedia, setEditorMedia] = useState<MediaItem[]>([]); // Media shown in edit modal
+  const [editorMedia, setEditorMedia] = useState<MediaItem[]>([]); 
 
   // -- Member Detail View State --
   const [activeTab, setActiveTab] = useState<'PROFILE' | 'GALLERY'>('PROFILE');
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  // -- Presentation / Slideshow State --
+  const [isPresentationMode, setIsPresentationMode] = useState(false);
+  const [presentationImages, setPresentationImages] = useState<string[]>([]);
+  const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
+  const [isPresentationFinished, setIsPresentationFinished] = useState(false);
 
   // -- Timeline State --
   const [showVelezHistory, setShowVelezHistory] = useState(false);
@@ -44,6 +49,16 @@ export const Genealogy: React.FC = () => {
   const [aiAnswer, setAiAnswer] = useState('');
   const [isAiThinking, setIsAiThinking] = useState(false);
 
+  // -- Table State --
+  const [tableSearch, setTableSearch] = useState(''); // Global search
+  const [sortConfig, setSortConfig] = useState<{ key: keyof TreeMember; direction: 'asc' | 'desc' }>({ key: 'birthDate', direction: 'asc' });
+  const [filters, setFilters] = useState({
+      name: '',
+      birthDate: '',
+      birthPlace: '',
+      deathDate: ''
+  });
+
   useEffect(() => {
     refreshData();
   }, []);
@@ -54,8 +69,7 @@ export const Genealogy: React.FC = () => {
           const memberMedia = allMedia.filter(m => m.taggedMemberIds?.includes(editForm.id!));
           setEditorMedia(memberMedia);
           
-          // Pre-populate children if not already set (only on first open of edit)
-          if (selectedChildrenForLink.length === 0) {
+          if (selectedChildrenForLink.length === 0 && members.length > 0) {
              const children = members.filter(m => m.fatherId === editForm.id || m.motherId === editForm.id);
              if (children.length > 0) {
                  setSelectedChildrenForLink(children.map(c => c.id));
@@ -69,8 +83,26 @@ export const Genealogy: React.FC = () => {
       if(selectedMemberId) {
           setActiveTab('PROFILE');
           setLightboxIndex(null);
+          setIsPresentationMode(false);
       }
   }, [selectedMemberId]);
+
+  // Slideshow Logic
+  useEffect(() => {
+      let interval: any;
+      if (isPresentationMode && !isPresentationFinished && presentationImages.length > 0) {
+          interval = setInterval(() => {
+              setCurrentSlideIndex(prev => {
+                  if (prev + 1 >= presentationImages.length) {
+                      setIsPresentationFinished(true);
+                      return prev;
+                  }
+                  return prev + 1;
+              });
+          }, 4000); // 4 seconds per slide
+      }
+      return () => clearInterval(interval);
+  }, [isPresentationMode, isPresentationFinished, presentationImages]);
 
   const refreshData = async () => {
     const mems = await mockService.getTreeMembers();
@@ -94,21 +126,39 @@ export const Genealogy: React.FC = () => {
     members.find(m => m.id === selectedMemberId), 
   [selectedMemberId, members]);
 
-  // Helper to format date nicely
   const formatDate = (dateStr?: string) => {
       if (!dateStr) return '';
       try {
-          // If just a year
           if (dateStr.length === 4) return dateStr;
-
           const date = new Date(dateStr);
-          // Check if valid date
           if (isNaN(date.getTime())) return dateStr;
-          
           return date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
       } catch {
           return dateStr;
       }
+  };
+
+  const startPresentation = () => {
+      if (!selectedMember) return;
+      
+      const images: string[] = [];
+      if (selectedMember.photoUrl) images.push(selectedMember.photoUrl);
+      
+      const tagged = allMedia
+          .filter(m => m.taggedMemberIds?.includes(selectedMember.id) && m.type === MediaType.PHOTO)
+          .map(m => m.url);
+      
+      images.push(...tagged);
+      
+      if (images.length === 0) {
+          alert("No hay imágenes disponibles para la presentación.");
+          return;
+      }
+
+      setPresentationImages(images);
+      setCurrentSlideIndex(0);
+      setIsPresentationFinished(false);
+      setIsPresentationMode(true);
   };
 
   // --- D3 DRAWING LOGIC (Tree View) ---
@@ -142,26 +192,43 @@ export const Genealogy: React.FC = () => {
         .attr("cx", 0)
         .attr("cy", 0);
     
-    // Set to track members already rendered in the tree
+    // Track rendered IDs to identify orphans
     const renderedIds = new Set<string>();
-
     let maxTreeY = 0;
 
     if(rootData) {
-        const treeLayout = d3.tree<any>().nodeSize([120, 380]); // Increased width for longer dates
+        const treeLayout = d3.tree<any>().nodeSize([120, 380]);
         const root = d3.hierarchy(rootData);
         treeLayout(root);
 
-        // Mark descendants as rendered
+        // Collect primary nodes (nodes explicitly in the tree hierarchy)
+        const hierarchyIds = new Set<string>();
         root.descendants().forEach((d: any) => {
-            renderedIds.add(d.data.id);
-            if (d.x > maxTreeY) maxTreeY = d.x;
-            if (d.data.spouseId) renderedIds.add(d.data.spouseId);
+            if (d.data.id !== 'VIRTUAL_ROOT') {
+                hierarchyIds.add(d.data.id);
+                renderedIds.add(d.data.id); // Mark as rendered
+                if (d.x > maxTreeY) maxTreeY = d.x;
+            }
         });
+
+        // Add sidecar spouses to renderedIds so they don't appear in "Others"
+        root.descendants().forEach((d: any) => {
+            if (d.data.id !== 'VIRTUAL_ROOT' && d.data.spouseId) {
+                // If spouse is NOT a primary node elsewhere, they are rendered as a sidecar here
+                if (!hierarchyIds.has(d.data.spouseId)) {
+                    renderedIds.add(d.data.spouseId);
+                }
+            }
+        });
+
+        const links = root.links().filter((d: any) => d.source.data.id !== 'VIRTUAL_ROOT');
+        const nodes = root.descendants().filter((d: any) => d.data.id !== 'VIRTUAL_ROOT');
+
+        const xOffset = 380; 
 
         // Links
         g.selectAll(".link")
-        .data(root.links())
+        .data(links)
         .enter()
         .append("path")
         .attr("class", "link")
@@ -169,37 +236,42 @@ export const Genealogy: React.FC = () => {
         .attr("stroke", "#e4e4e7") 
         .attr("stroke-width", 2)
         .attr("d", (d: any) => {
-            const hasSpouse = !!d.source.data.spouseId;
-            const sX = d.source.y + 220; // Adjusted for wider nodes
-            const sY = hasSpouse ? d.source.x + 35 : d.source.x; 
-            const tX = d.target.y - 30; 
+            const sourceY = d.source.y - xOffset;
+            const targetY = d.target.y - xOffset;
+
+            // Check for sidecar attachment to adjust source X/Y
+            const spouseId = d.source.data.spouseId;
+            const hasRenderedSpouse = !!spouseId && !hierarchyIds.has(spouseId);
+
+            const sX = sourceY + 220; 
+            const sY = hasRenderedSpouse ? d.source.x + 35 : d.source.x; 
+            const tX = targetY - 30; 
             const tY = d.target.x;
             return `M ${sX} ${sY} C ${(sX + tX) / 2} ${sY}, ${(sX + tX) / 2} ${tY}, ${tX} ${tY}`;
         });
 
-        // Nodes (Hierarchical)
+        // Nodes
         const node = g.selectAll(".node")
-        .data(root.descendants())
+        .data(nodes)
         .enter()
         .append("g")
         .attr("class", "node")
-        .attr("transform", (d: any) => `translate(${d.y},${d.x})`)
+        .attr("transform", (d: any) => `translate(${d.y - xOffset},${d.x})`)
         .style("cursor", "pointer")
         .on("click", (event, d: any) => handleSelectMember(d.data.id));
 
-        renderNode(node);
+        renderNode(node, hierarchyIds);
     }
 
-    // --- RENDER UNAFFILIATED MEMBERS ---
-    // If a member is not in the renderedIds set (meaning they are not linked to the root or spouses), show them here.
+    // --- RENDER UNAFFILIATED MEMBERS (Others) ---
     const unaffiliated = members.filter(m => !renderedIds.has(m.id));
+    
     if (unaffiliated.length > 0) {
-        const startY = maxTreeY + 200; // Position below the main tree
+        const startY = maxTreeY + 200;
         const nodesPerRow = 3;
         const rowHeight = 120;
         const colWidth = 380;
 
-        // Group label
         g.append("text")
             .attr("x", 0)
             .attr("y", startY - 60)
@@ -222,155 +294,164 @@ export const Genealogy: React.FC = () => {
             .style("cursor", "pointer")
             .on("click", (event, d: any) => handleSelectMember(d.id));
 
-        // Manually render orphan nodes to ensure identical styling
-        orphanNodes.each(function(d: any) {
-             const selection = d3.select(this);
-             
-              selection.append("rect")
-              .attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
-              .attr("fill", "white")
-              .attr("stroke", d.id === selectedMemberId ? "#f43f5e" : "#e4e4e7")
-              .attr("stroke-width", d.id === selectedMemberId ? 3 : 1)
-              .style("filter", "drop-shadow(0 4px 6px rgb(0 0 0 / 0.05))");
-
-            selection.append("circle")
-              .attr("r", 28).attr("fill", "white").attr("stroke", "#f43f5e").attr("stroke-width", 2);
-
-            if (d.photoUrl) {
-                selection.append("image")
-                .attr("href", d.photoUrl).attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56)
-                .attr("clip-path", "url(#avatar-clip)");
-            } else {
-                selection.append("text").attr("dy", 6).attr("text-anchor", "middle")
-                .text(d.name.substring(0,2).toUpperCase())
-                .style("fill", "#18181b").style("font-size", "14px").style("font-family", "serif").style("font-weight", "bold");
-            }
-
-            selection.append("text")
-              .attr("dx", 40).attr("dy", 5)
-              .text(d.name)
-              .style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("font-weight", "bold").style("fill", "#18181b");
-              
-            selection.append("text")
-              .attr("dx", 40).attr("dy", 20)
-              .text(() => {
-                 const b = formatDate(d.birthDate);
-                 const dd = formatDate(d.deathDate);
-                 return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
-              })
-              .style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#71717a");
-        });
+        renderNodeSelection(orphanNodes);
     }
 
-    // --- CENTER THE GRAPH ---
+    // Center Graph
     setTimeout(() => {
         if (!wrapperRef.current || !svgRef.current) return;
-        
         try {
             const bounds = (g.node() as SVGGElement).getBBox();
             const parent = wrapperRef.current.getBoundingClientRect();
-            
             if (bounds.width === 0 || bounds.height === 0) return;
 
             const fullWidth = parent.width;
-            const fullHeight = parent.height;
+            const fullHeight = parent.height; // Height of SVG container (e.g., 500px)
             
             const scale = Math.min(1, 0.9 / Math.max(bounds.width / fullWidth, bounds.height / fullHeight));
             const x = (fullWidth - scale * bounds.width) / 2 - scale * bounds.x;
-            const y = (fullHeight - scale * bounds.height) / 2 - scale * bounds.y + 80; 
+            const y = (fullHeight - scale * bounds.height) / 2 - scale * bounds.y; 
 
             const transform = d3.zoomIdentity.translate(x, y).scale(scale);
             
-            svg.transition()
-               .duration(750)
-               .call(zoom.transform, transform);
-               
+            svg.transition().duration(750).call(zoom.transform, transform);
         } catch (e) {
             console.error("Error centering tree", e);
         }
     }, 100);
-
   };
 
-  const renderNode = (selection: d3.Selection<any, any, any, any>) => {
-      // Background Pill
+  const renderNode = (selection: d3.Selection<any, any, any, any>, hierarchyIds?: Set<string>) => {
+      renderNodeSelection(selection);
+
+      // Spouse Sidecar Logic
+      const nodesWithSpouse = selection.filter((d: any) => {
+          if (!d.data.spouseId || d.data.spouseId === d.parent?.data?.id) return false;
+          // IMPORTANT: If spouse is a primary node elsewhere in the forest, DO NOT draw as sidecar to avoid duplication.
+          // However, if the user specifically requested newly added spouses to be below, sidecar is the way.
+          // The issue arises when a spouse is ALSO a root of another tree or a child of someone else.
+          if (hierarchyIds && hierarchyIds.has(d.data.spouseId)) return false;
+          return true;
+      });
+
+      nodesWithSpouse.append("line")
+          .attr("x1", 0).attr("y1", 0).attr("x2", 0).attr("y2", 70)
+          .attr("stroke", "#e4e4e7").attr("stroke-width", 2).attr("stroke-dasharray", "4 4").lower();
+
+      const spouseGroup = nodesWithSpouse.append("g").attr("transform", "translate(0, 70)");
+      
+      spouseGroup.each(function(d: any) {
+          const spouse = members.find(m => m.id === d.data.spouseId);
+          const gSpouse = d3.select(this); 
+          if (spouse) {
+              // Spouse Box
+              gSpouse.append("rect").attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
+              .attr("fill", "#fff1f2").attr("stroke", "#fb7185").attr("stroke-width", 1)
+              .style("cursor", "pointer")
+              .on("click", (e) => { e.stopPropagation(); handleSelectMember(spouse.id); });
+
+              if (spouse.photoUrl) {
+                  gSpouse.append("image").attr("href", spouse.photoUrl).attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56)
+                  .attr("clip-path", "url(#avatar-clip)").style("pointer-events", "none");
+              } else {
+                   gSpouse.append("text").attr("dy", 6).attr("text-anchor", "middle").text(spouse.name.substring(0,2).toUpperCase())
+                  .style("fill", "#be123c").style("font-size", "14px").style("font-weight", "bold").style("pointer-events", "none");
+              }
+              gSpouse.append("text").attr("dx", 40).attr("dy", 5).text(spouse.name).style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("fill", "#881337").style("font-weight", "bold").style("pointer-events", "none");
+              
+              gSpouse.append("text").attr("dx", 40).attr("dy", 20)
+                  .text(() => {
+                      const b = formatDate(spouse.birthDate);
+                      const dd = formatDate(spouse.deathDate);
+                      return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
+                  })
+                  .style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#fb7185").style("pointer-events", "none");
+          }
+      });
+  };
+
+  // Helper to render standard node visuals
+  const renderNodeSelection = (selection: d3.Selection<any, any, any, any>) => {
+      // Data access might differ (d vs d.data)
+      const getData = (d: any) => d.data || d; 
+
       selection.append("rect")
       .attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
       .attr("fill", "white")
-      .attr("stroke", (d: any) => d.data.id === selectedMemberId ? "#f43f5e" : "#e4e4e7")
-      .attr("stroke-width", (d: any) => d.data.id === selectedMemberId ? 3 : 1)
+      .attr("stroke", (d: any) => getData(d).id === selectedMemberId ? "#f43f5e" : "#e4e4e7")
+      .attr("stroke-width", (d: any) => getData(d).id === selectedMemberId ? 3 : 1)
       .style("filter", "drop-shadow(0 4px 6px rgb(0 0 0 / 0.05))");
 
-    // Avatar Circle Stroke
-    selection.append("circle")
+      selection.append("circle")
       .attr("r", 28).attr("fill", "white").attr("stroke", "#f43f5e").attr("stroke-width", 2);
 
-    // Avatar Image
-    selection.filter((d: any) => !!d.data.photoUrl)
+      selection.filter((d: any) => !!getData(d).photoUrl)
         .append("image")
-        .attr("href", (d: any) => d.data.photoUrl)
+        .attr("href", (d: any) => getData(d).photoUrl)
         .attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56)
         .attr("clip-path", "url(#avatar-clip)");
 
-    // Avatar Initials
-    selection.filter((d: any) => !d.data.photoUrl)
-      .append("text").attr("dy", 6).attr("text-anchor", "middle")
-      .text((d: any) => d.data.name.substring(0,2).toUpperCase())
-      .style("fill", "#18181b").style("font-size", "14px").style("font-family", "serif").style("font-weight", "bold");
+      selection.filter((d: any) => !getData(d).photoUrl)
+        .append("text").attr("dy", 6).attr("text-anchor", "middle")
+        .text((d: any) => getData(d).name.substring(0,2).toUpperCase())
+        .style("fill", "#18181b").style("font-size", "14px").style("font-family", "serif").style("font-weight", "bold");
 
-    // Name
-    selection.append("text")
+      selection.append("text")
       .attr("dx", 40).attr("dy", 5)
-      .text((d: any) => d.data.name)
+      .text((d: any) => getData(d).name)
       .style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("font-weight", "bold").style("fill", "#18181b");
       
-    // Dates
-    selection.append("text")
+      selection.append("text")
       .attr("dx", 40).attr("dy", 20)
       .text((d: any) => {
-         const b = formatDate(d.data.birthDate);
-         const dd = formatDate(d.data.deathDate);
+         const data = getData(d);
+         const b = formatDate(data.birthDate);
+         const dd = formatDate(data.deathDate);
          return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
       })
       .style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#71717a");
-
-    // Spouse
-    const nodesWithSpouse = selection.filter((d: any) => !!d.data.spouseId && d.data.spouseId !== d.parent?.data?.id);
-    nodesWithSpouse.append("line")
-        .attr("x1", 0).attr("y1", 0).attr("x2", 0).attr("y2", 70)
-        .attr("stroke", "#e4e4e7").attr("stroke-width", 2).attr("stroke-dasharray", "4 4").lower();
-
-    const spouseGroup = nodesWithSpouse.append("g").attr("transform", "translate(0, 70)");
-    
-    spouseGroup.each(function(d: any) {
-        const spouse = members.find(m => m.id === d.data.spouseId);
-        const gSpouse = d3.select(this); 
-        if (spouse) {
-            gSpouse.append("rect").attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
-            .attr("fill", "#fff1f2").attr("stroke", "#fb7185").attr("stroke-width", 1)
-            .style("cursor", "pointer")
-            .on("click", (e) => { e.stopPropagation(); handleSelectMember(spouse.id); });
-
-            if (spouse.photoUrl) {
-                gSpouse.append("image").attr("href", spouse.photoUrl).attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56)
-                .attr("clip-path", "url(#avatar-clip)").style("pointer-events", "none");
-            } else {
-                 gSpouse.append("text").attr("dy", 6).attr("text-anchor", "middle").text(spouse.name.substring(0,2).toUpperCase())
-                .style("fill", "#be123c").style("font-size", "14px").style("font-weight", "bold").style("pointer-events", "none");
-            }
-            gSpouse.append("text").attr("dx", 40).attr("dy", 5).text(spouse.name).style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("fill", "#881337").style("font-weight", "bold").style("pointer-events", "none");
-            
-            // Display spouse details (dates) instead of static "Cónyuge" label
-            gSpouse.append("text").attr("dx", 40).attr("dy", 20)
-                .text(() => {
-                    const b = formatDate(spouse.birthDate);
-                    const dd = formatDate(spouse.deathDate);
-                    return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
-                })
-                .style("font-family", "'Lato', sans-serif").style("font-size", "10px").style("fill", "#fb7185").style("pointer-events", "none");
-        }
-    });
   }
+
+  // --- SORT & FILTER LOGIC ---
+  const handleSort = (key: keyof TreeMember) => {
+      setSortConfig(current => ({
+          key,
+          direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc'
+      }));
+  };
+
+  const getSortedAndFilteredMembers = () => {
+      return members
+          .filter(m => {
+              const globalMatch = !tableSearch || 
+                  m.name.toLowerCase().includes(tableSearch.toLowerCase()) || 
+                  (m.birthPlace && m.birthPlace.toLowerCase().includes(tableSearch.toLowerCase()));
+              
+              const nameMatch = !filters.name || m.name.toLowerCase().includes(filters.name.toLowerCase());
+              const birthDateMatch = !filters.birthDate || (m.birthDate && m.birthDate.includes(filters.birthDate));
+              const birthPlaceMatch = !filters.birthPlace || (m.birthPlace && m.birthPlace.toLowerCase().includes(filters.birthPlace.toLowerCase()));
+              const deathDateMatch = !filters.deathDate || (m.deathDate && m.deathDate.includes(filters.deathDate));
+
+              return globalMatch && nameMatch && birthDateMatch && birthPlaceMatch && deathDateMatch;
+          })
+          .sort((a, b) => {
+              const key = sortConfig.key;
+              const valA = a[key];
+              const valB = b[key];
+
+              if (!valA && !valB) return 0;
+              if (!valA) return 1;
+              if (!valB) return -1;
+
+              // Name fallback for stable sort
+              const compareResult = valA.toString().localeCompare(valB.toString());
+              
+              if (compareResult !== 0) {
+                  return sortConfig.direction === 'asc' ? compareResult : -compareResult;
+              }
+              return a.name.localeCompare(b.name);
+          });
+  };
 
   // --- MEMBER MANAGEMENT ---
   const handleSelectMember = (id: string) => {
@@ -378,26 +459,29 @@ export const Genealogy: React.FC = () => {
     setIsEditing(false);
   };
 
-  // Called when "Crear Nuevo" is selected
-  const handleAddNew = (initialData: Partial<TreeMember> = {}) => {
+  const handleEditMember = (member: TreeMember) => {
+      setSelectedMemberId(member.id);
+      setEditForm({ ...member });
+      
+      const children = members.filter(m => m.fatherId === member.id || m.motherId === member.id);
+      setSelectedChildrenForLink(children.map(c => c.id));
+      
+      setIsEditing(true);
+  };
+
+  const handleAddNew = (initialData: Partial<TreeMember> = {}, initialChildrenIds: string[] = []) => {
     const newId = Date.now().toString(); 
     setEditForm({ id: newId, ...initialData });
-    setSelectedChildrenForLink([]);
+    setSelectedChildrenForLink(initialChildrenIds);
     setEditorMedia([]);
     setSelectedMemberId(null); 
     setIsEditing(true); 
-    setConnectionMode(null); // Close modal
+    setConnectionMode(null); 
   };
   
   const handleEditCurrent = () => {
     if (selectedMember) {
-        setEditForm({ ...selectedMember });
-        
-        // Find existing children to populate the multiselect
-        const children = members.filter(m => m.fatherId === selectedMember.id || m.motherId === selectedMember.id);
-        setSelectedChildrenForLink(children.map(c => c.id));
-        
-        setIsEditing(true);
+        handleEditMember(selectedMember);
     }
   };
 
@@ -407,56 +491,43 @@ export const Genealogy: React.FC = () => {
     const newMember = editForm as TreeMember;
     const exists = members.find(m => m.id === editForm.id);
 
-    // -- NAME CHANGE PROPAGATION --
-    // If the name has changed, update any Album folders or Tags that exactly match the old name.
     if (exists && exists.name !== newMember.name) {
-        // We prompt loosely or just do it? The requirement implies "please reflect", so we do it.
-        // We'll update the folders silently or with a quick logic check.
         const folders = await mockService.getFolders();
         for (const folder of folders) {
             let changed = false;
-            // 1. Update Folder Name if it matches exactly
             if (folder.name === exists.name) {
                 folder.name = newMember.name;
                 changed = true;
             }
-            // 2. Update Folder Tags (String based)
             if (folder.tags && folder.tags.includes(exists.name)) {
                 folder.tags = folder.tags.map(t => t === exists.name ? newMember.name : t);
                 changed = true;
             }
-            
             if (changed) {
                 await mockService.updateFolder(folder);
             }
         }
     }
 
-    // 1. Save Member Data
     if (exists) {
         await mockService.updateTreeMember(newMember);
-        // Handle Spouse reverse link
         if (newMember.spouseId) {
             const spouse = members.find(m => m.id === newMember.spouseId);
             if(spouse && spouse.spouseId !== newMember.id) await mockService.updateTreeMember({...spouse, spouseId: newMember.id});
         }
     } else {
         await mockService.addTreeMember(newMember);
-        // Handle Spouse reverse link
         if (newMember.spouseId) {
             const spouse = members.find(m => m.id === newMember.spouseId);
             if(spouse) await mockService.updateTreeMember({...spouse, spouseId: newMember.id});
         }
     }
 
-    // 2. Handle Children Linking (Update children to point to this parent)
     if (newMember.gender) {
-        // Clear previous children relationships for this parent ID first
         const currentChildren = members.filter(m => (newMember.gender === 'MALE' ? m.fatherId === newMember.id : m.motherId === newMember.id));
         
         for (const child of currentChildren) {
              if (!selectedChildrenForLink.includes(child.id)) {
-                 // Remove relationship
                  const update = { ...child };
                  if (newMember.gender === 'MALE') update.fatherId = undefined;
                  else update.motherId = undefined;
@@ -464,7 +535,6 @@ export const Genealogy: React.FC = () => {
              }
         }
 
-        // Add relationship for selected
         for (const childId of selectedChildrenForLink) {
              const child = members.find(m => m.id === childId);
              if (child) {
@@ -481,7 +551,6 @@ export const Genealogy: React.FC = () => {
     setIsEditing(false);
   };
 
-  // Called when "Vincular Existente" is confirmed
   const handleLinkExisting = async (targetId: string) => {
       if (!connectionMode) return;
 
@@ -494,11 +563,10 @@ export const Genealogy: React.FC = () => {
           await mockService.updateTreeMember({ ...sourceMember, spouseId: targetId });
           await mockService.updateTreeMember({ ...targetMember, spouseId: sourceMember.id });
       } else if (connectionMode.type === 'CHILD') {
-          // Linking target as child of source
           if (sourceMember.gender === 'MALE') {
              await mockService.updateTreeMember({ ...targetMember, fatherId: sourceMember.id });
           } else {
-             await mockService.updateTreeMember({ ...targetMember, motherId: sourceMember.id }); // Default to mother if female or undefined (assumption)
+             await mockService.updateTreeMember({ ...targetMember, motherId: sourceMember.id });
           }
       } else if (connectionMode.type === 'FATHER') {
           await mockService.updateTreeMember({ ...sourceMember, fatherId: targetId });
@@ -510,10 +578,11 @@ export const Genealogy: React.FC = () => {
       setConnectionMode(null);
   };
 
-  const handleDelete = async () => {
-      if(!editForm.id) return;
+  const handleDelete = async (id?: string) => {
+      const targetId = id || editForm.id;
+      if(!targetId) return;
       if(window.confirm("¿Estás seguro de que quieres eliminar a este miembro del árbol? Esto eliminará sus conexiones.")) {
-          await mockService.deleteTreeMember(editForm.id);
+          await mockService.deleteTreeMember(targetId);
           await refreshData();
           setSelectedMemberId(null);
           setIsEditing(false);
@@ -527,12 +596,9 @@ export const Genealogy: React.FC = () => {
     }
   };
 
-  // --- MEDIA UPLOAD ---
-  // Helper to process upload for a specific member ID
   const processMediaUpload = async (file: File, memberId: string) => {
      const url = await mockService.uploadFile(file);
              
-     // 1. Ensure Folder Exists
      const folders = await mockService.getFolders();
      let targetFolder = folders.find(f => f.name === "Miembros de la familia");
      
@@ -549,12 +615,10 @@ export const Genealogy: React.FC = () => {
          targetFolder = newFolder;
      }
 
-     // 2. Determine Type
      let type = MediaType.PHOTO;
      if (file.type.startsWith('video')) type = MediaType.VIDEO;
      if (file.type.includes('pdf')) type = MediaType.DOCUMENT;
 
-     // 3. Create Media Item
      const newItem: MediaItem = {
          id: Date.now().toString() + Math.random().toString(),
          type: type,
@@ -571,7 +635,6 @@ export const Genealogy: React.FC = () => {
      return newItem;
   };
 
-  // From Profile View
   const handlePersonalMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
      if (e.target.files && e.target.files[0] && selectedMemberId) {
          setIsUploadingMedia(true);
@@ -586,7 +649,6 @@ export const Genealogy: React.FC = () => {
      }
   };
 
-  // From Edit Modal
   const handleEditorMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       if (e.target.files && editForm.id) {
           setIsUploadingMedia(true);
@@ -616,7 +678,6 @@ export const Genealogy: React.FC = () => {
       setSelectedChildrenForLink(selectedChildrenForLink.filter(id => id !== childId));
   };
 
-  // --- DATA HELPERS ---
   const getRelations = (member: TreeMember) => {
     const father = members.find(m => m.id === member.fatherId);
     const mother = members.find(m => m.id === member.motherId);
@@ -635,8 +696,6 @@ export const Genealogy: React.FC = () => {
 
   const zoomIn = () => { if(svgRef.current) d3.select(svgRef.current).transition().call(d3.zoom().scaleBy as any, 1.2); };
   const zoomOut = () => { if(svgRef.current) d3.select(svgRef.current).transition().call(d3.zoom().scaleBy as any, 0.8); };
-
-  // --- CHRONOLOGY & AI LOGIC ---
 
   const askAiContext = async () => {
       if(!aiQuestion) return;
@@ -666,6 +725,8 @@ export const Genealogy: React.FC = () => {
       }
   };
 
+  const filteredList = getSortedAndFilteredMembers();
+
   return (
     <div className="h-full flex flex-col relative bg-stone-50" ref={wrapperRef}>
        {/* Top Bar Controls */}
@@ -676,6 +737,9 @@ export const Genealogy: React.FC = () => {
                </button>
                <button onClick={() => setViewMode('TIMELINE')} className={`px-6 py-2 rounded-full text-sm font-bold transition-colors ${viewMode === 'TIMELINE' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
                    <Clock className="w-4 h-4 inline mr-2"/> Cronología
+               </button>
+               <button onClick={() => setViewMode('DIRECTORY')} className={`px-6 py-2 rounded-full text-sm font-bold transition-colors ${viewMode === 'DIRECTORY' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
+                   <List className="w-4 h-4 inline mr-2"/> Directorio
                </button>
            </div>
        </div>
@@ -694,11 +758,137 @@ export const Genealogy: React.FC = () => {
 
        {/* --- TREE VIEW --- */}
        {viewMode === 'TREE' && (
-           <div className="flex-1 overflow-hidden cursor-move touch-none">
-             <svg ref={svgRef} className="w-full h-full"></svg>
+           <div className="flex-1 flex flex-col overflow-hidden">
+               {/* Graph Area */}
+               <div className="flex-1 border-b border-zinc-200 bg-stone-50 overflow-hidden cursor-move touch-none relative">
+                    <svg ref={svgRef} className="w-full h-full"></svg>
+               </div>
            </div>
        )}
 
+       {/* --- DIRECTORY / TABLE VIEW --- */}
+       {viewMode === 'DIRECTORY' && (
+           <div className="flex-1 bg-white p-8 overflow-y-auto pt-24">
+               <div className="max-w-6xl mx-auto">
+                   <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 pb-6 border-b border-zinc-100">
+                       <div>
+                           <h3 className="font-serif font-bold text-2xl text-zinc-800">Directorio de Miembros</h3>
+                           <p className="text-zinc-500 text-sm mt-1">Gestión detallada de familiares</p>
+                       </div>
+                       <div className="flex items-center gap-4 mt-4 md:mt-0 w-full md:w-auto">
+                           <div className="relative flex-1 md:w-72">
+                               <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400"/>
+                               <input 
+                                   type="text" 
+                                   placeholder="Búsqueda global..."
+                                   value={tableSearch}
+                                   onChange={e => setTableSearch(e.target.value)}
+                                   className="w-full pl-12 pr-4 py-3 bg-zinc-50 border border-zinc-200 rounded-full text-sm outline-none focus:border-rose-300 focus:ring-1 focus:ring-rose-200 transition-all"
+                               />
+                           </div>
+                           <button onClick={() => handleAddNew()} className="bg-zinc-900 text-white px-5 py-3 rounded-full font-bold shadow-lg hover:bg-black flex items-center transition-colors">
+                               <Plus className="w-5 h-5"/>
+                           </button>
+                       </div>
+                   </div>
+                   
+                   <div className="overflow-x-auto rounded-2xl border border-zinc-100 shadow-sm bg-white">
+                       <table className="w-full text-left text-sm text-zinc-600">
+                           <thead className="bg-zinc-50 text-zinc-400 font-bold uppercase tracking-wider text-xs border-b border-zinc-100">
+                               <tr>
+                                   <th className="p-5 w-20 text-center">Foto</th>
+                                   
+                                   <th className="p-5 cursor-pointer hover:bg-zinc-100 transition-colors" onClick={() => handleSort('name')}>
+                                       <div className="flex items-center">
+                                           Nombre
+                                           {sortConfig.key === 'name' && (sortConfig.direction === 'asc' ? <ArrowUp className="w-3 h-3 ml-1"/> : <ArrowDown className="w-3 h-3 ml-1"/>)}
+                                       </div>
+                                   </th>
+                                   
+                                   <th className="p-5 cursor-pointer hover:bg-zinc-100 transition-colors" onClick={() => handleSort('birthDate')}>
+                                       <div className="flex items-center">
+                                           Nacimiento
+                                           {sortConfig.key === 'birthDate' && (sortConfig.direction === 'asc' ? <ArrowUp className="w-3 h-3 ml-1"/> : <ArrowDown className="w-3 h-3 ml-1"/>)}
+                                       </div>
+                                   </th>
+                                   
+                                   <th className="p-5 cursor-pointer hover:bg-zinc-100 transition-colors" onClick={() => handleSort('birthPlace')}>
+                                       <div className="flex items-center">
+                                           Lugar
+                                           {sortConfig.key === 'birthPlace' && (sortConfig.direction === 'asc' ? <ArrowUp className="w-3 h-3 ml-1"/> : <ArrowDown className="w-3 h-3 ml-1"/>)}
+                                       </div>
+                                   </th>
+
+                                   <th className="p-5 text-right">Acciones</th>
+                               </tr>
+                               {/* Filter Row */}
+                               <tr className="bg-zinc-50/50">
+                                   <td className="p-2"></td>
+                                   <td className="p-2">
+                                       <input 
+                                         placeholder="Filtrar nombre..." 
+                                         value={filters.name}
+                                         onChange={e => setFilters({...filters, name: e.target.value})}
+                                         className="w-full p-2 text-xs border rounded bg-white"
+                                       />
+                                   </td>
+                                   <td className="p-2">
+                                       <input 
+                                         placeholder="Año..." 
+                                         value={filters.birthDate}
+                                         onChange={e => setFilters({...filters, birthDate: e.target.value})}
+                                         className="w-full p-2 text-xs border rounded bg-white"
+                                       />
+                                   </td>
+                                   <td className="p-2">
+                                       <input 
+                                         placeholder="Lugar..." 
+                                         value={filters.birthPlace}
+                                         onChange={e => setFilters({...filters, birthPlace: e.target.value})}
+                                         className="w-full p-2 text-xs border rounded bg-white"
+                                       />
+                                   </td>
+                                   <td className="p-2"></td>
+                               </tr>
+                           </thead>
+                           <tbody className="divide-y divide-zinc-50">
+                               {filteredList.map(member => (
+                                   <tr key={member.id} className="hover:bg-rose-50/20 transition-colors group">
+                                       <td className="p-4 text-center">
+                                           {member.photoUrl ? (
+                                               <img src={member.photoUrl} className="w-10 h-10 rounded-full object-cover border border-zinc-200 mx-auto" alt=""/>
+                                           ) : (
+                                               <div className="w-10 h-10 rounded-full bg-zinc-100 flex items-center justify-center font-bold text-zinc-400 mx-auto">
+                                                   {member.name.substring(0,1)}
+                                               </div>
+                                           )}
+                                       </td>
+                                       <td className="p-5 font-bold text-zinc-800">{member.name}</td>
+                                       <td className="p-5 font-medium">{formatDate(member.birthDate) || '-'}</td>
+                                       <td className="p-5 text-zinc-500">{member.birthPlace || '-'}</td>
+                                       <td className="p-5 text-right">
+                                           <div className="flex justify-end gap-2 opacity-50 group-hover:opacity-100 transition-opacity">
+                                               <button onClick={() => handleEditMember(member)} className="p-2 hover:bg-zinc-100 rounded-full text-zinc-500 hover:text-zinc-900 transition-colors" title="Editar">
+                                                   <Edit2 className="w-4 h-4"/>
+                                               </button>
+                                               <button onClick={() => handleDelete(member.id)} className="p-2 hover:bg-red-50 rounded-full text-zinc-400 hover:text-red-500 transition-colors" title="Eliminar">
+                                                   <Trash2 className="w-4 h-4"/>
+                                               </button>
+                                           </div>
+                                       </td>
+                                   </tr>
+                               ))}
+                               {filteredList.length === 0 && (
+                                   <tr><td colSpan={5} className="p-10 text-center text-zinc-400 italic">No se encontraron miembros.</td></tr>
+                               )}
+                           </tbody>
+                       </table>
+                   </div>
+               </div>
+           </div>
+       )}
+
+       {/* ... (Existing Timeline & Modals code remains unchanged) ... */}
        {/* --- TIMELINE VIEW --- */}
        {viewMode === 'TIMELINE' && (
            <div className="flex-1 overflow-y-auto p-12 pt-24 flex gap-8 justify-center">
@@ -825,17 +1015,27 @@ export const Genealogy: React.FC = () => {
                        <button 
                            onClick={() => {
                                const initData: Partial<TreeMember> = {};
-                               if (connectionMode.type === 'SPOUSE') initData.spouseId = connectionMode.sourceId;
+                               let initChildren: string[] = [];
+
+                               if (connectionMode.type === 'SPOUSE') {
+                                    initData.spouseId = connectionMode.sourceId;
+                               }
                                else if (connectionMode.type === 'CHILD') {
-                                    // Try to determine parent gender
                                     const parent = members.find(m => m.id === connectionMode.sourceId);
                                     if(parent?.gender === 'MALE') initData.fatherId = connectionMode.sourceId;
                                     else if (parent?.gender === 'FEMALE') initData.motherId = connectionMode.sourceId;
-                                    else initData.fatherId = connectionMode.sourceId; // Fallback
+                                    else initData.fatherId = connectionMode.sourceId;
                                }
-                               else if (connectionMode.type === 'FATHER') { /* Handled in save logic via source update, but here we create new */ }
+                               else if (connectionMode.type === 'FATHER') {
+                                    initData.gender = 'MALE';
+                                    initChildren = [connectionMode.sourceId];
+                               }
+                               else if (connectionMode.type === 'MOTHER') {
+                                    initData.gender = 'FEMALE';
+                                    initChildren = [connectionMode.sourceId];
+                               }
                                
-                               handleAddNew(initData);
+                               handleAddNew(initData, initChildren);
                            }}
                            className="w-full py-4 bg-zinc-900 text-white rounded-xl font-bold hover:bg-black flex items-center justify-center"
                        >
@@ -901,7 +1101,7 @@ export const Genealogy: React.FC = () => {
                            {isEditing && (
                                <>
                                    {editForm.id && (
-                                       <button onClick={handleDelete} className="flex items-center px-4 py-2 bg-red-50 hover:bg-red-100 text-red-500 rounded-full text-xs font-bold transition-colors mr-2">
+                                       <button onClick={() => handleDelete(editForm.id)} className="flex items-center px-4 py-2 bg-red-50 hover:bg-red-100 text-red-500 rounded-full text-xs font-bold transition-colors mr-2">
                                            <Trash2 className="w-3 h-3 mr-2" /> Borrar
                                        </button>
                                    )}
@@ -1108,6 +1308,14 @@ export const Genealogy: React.FC = () => {
                                        </div>
                                    )}
                                    <div className="absolute bottom-0 inset-x-0 h-20 bg-gradient-to-t from-white to-transparent"></div>
+                                   
+                                   {/* Presentation Button */}
+                                   <button 
+                                     onClick={startPresentation}
+                                     className="absolute bottom-6 right-6 bg-white/20 backdrop-blur-md border border-white/30 text-white px-4 py-2 rounded-full text-xs font-bold hover:bg-white hover:text-zinc-900 transition-all flex items-center z-10"
+                                   >
+                                       <PlayCircle className="w-4 h-4 mr-2"/> Presentación Visual
+                                   </button>
                                </div>
 
                                <div className="px-8 pb-8 -mt-10 relative">
@@ -1191,6 +1399,7 @@ export const Genealogy: React.FC = () => {
                                        </>
                                    )}
 
+                                   {/* Gallery Tab content ... */}
                                    {activeTab === 'GALLERY' && (
                                        <div className="space-y-6">
                                            {/* Upload Section */}
@@ -1208,7 +1417,7 @@ export const Genealogy: React.FC = () => {
                                                         <input type="file" className="hidden" accept="image/*,video/*,application/pdf" onChange={handlePersonalMediaUpload} />
                                                     </label>
                                                 </div>
-                                                {isUploadingMedia && <p className="text-xs text-rose-500 font-bold mt-2 text-center animate-pulse">Subiendo...</p>}
+                                                {isUploadingMedia && <p className="text-xs text-center text-rose-500 font-bold mt-2 animate-pulse">Subiendo...</p>}
                                            </div>
 
                                            {/* Tagged Media (Album) */}
@@ -1256,7 +1465,6 @@ export const Genealogy: React.FC = () => {
                                     {activeTab === 'GALLERY' && lightboxIndex !== null && taggedMedia.length > 0 && (
                                         <div className="fixed inset-0 z-[60] bg-stone-900/95 backdrop-blur-md flex flex-col items-center justify-center p-6" onClick={(e) => { e.stopPropagation(); setLightboxIndex(null); }}>
                                             
-                                            {/* Navigation Controls */}
                                             <button 
                                                 onClick={(e) => {
                                                     e.stopPropagation();
@@ -1284,7 +1492,6 @@ export const Genealogy: React.FC = () => {
                                                 <X size={24}/>
                                             </button>
                                             
-                                            {/* Media Content */}
                                             <div 
                                                 className="max-h-[85vh] max-w-5xl w-full flex flex-col items-center justify-center relative" 
                                                 onClick={e => e.stopPropagation()}
@@ -1318,7 +1525,6 @@ export const Genealogy: React.FC = () => {
                                                                 </p>
                                                             </div>
 
-                                                            {/* Mobile Nav (Bottom) */}
                                                             <div className="flex md:hidden gap-8 mt-6">
                                                                 <button onClick={(e) => { e.stopPropagation(); setLightboxIndex((prev) => (prev! - 1 + taggedMedia.length) % taggedMedia.length); }} className="p-3 bg-white/10 rounded-full text-white">
                                                                     <ChevronLeft/>
@@ -1338,6 +1544,56 @@ export const Genealogy: React.FC = () => {
                        );
                    })() : null}
                </div>
+           </div>
+       )}
+
+       {/* --- PRESENTATION OVERLAY --- */}
+       {isPresentationMode && (
+           <div className="fixed inset-0 z-[100] bg-black text-white flex flex-col items-center justify-center animate-[fadeIn_0.5s_ease-out]">
+               <button 
+                   onClick={() => setIsPresentationMode(false)} 
+                   className="absolute top-6 right-6 p-3 bg-white/10 hover:bg-white/20 rounded-full text-white transition-colors z-[110]"
+               >
+                   <X size={24}/>
+               </button>
+
+               {!isPresentationFinished ? (
+                   <div className="w-full h-full flex flex-col items-center justify-center relative">
+                       <div className="absolute inset-0">
+                           <img 
+                               key={currentSlideIndex}
+                               src={presentationImages[currentSlideIndex]} 
+                               className="w-full h-full object-contain animate-[zoomIn_4s_ease-out]" 
+                               alt="Slideshow"
+                           />
+                           {/* Simple Ken Burns effect simulated with zoomIn animation or just fade */}
+                       </div>
+                       <div className="absolute bottom-10 left-0 right-0 text-center z-10 p-4 bg-gradient-to-t from-black/80 to-transparent">
+                           <p className="text-sm font-bold text-white/70 uppercase tracking-widest">
+                               {currentSlideIndex === 0 ? 'Foto de Perfil' : 'Recuerdo Familiar'}
+                           </p>
+                       </div>
+                   </div>
+               ) : (
+                   <div className="text-center p-8 animate-[fadeIn_0.5s_ease-out]">
+                       <h3 className="text-4xl font-serif font-bold mb-4">Fin de la presentación</h3>
+                       <p className="text-white/60 mb-8">Esperamos que hayas disfrutado de este viaje por los recuerdos.</p>
+                       <div className="flex gap-4 justify-center">
+                           <button 
+                               onClick={() => { setCurrentSlideIndex(0); setIsPresentationFinished(false); }}
+                               className="px-8 py-3 bg-white text-black rounded-full font-bold flex items-center hover:bg-gray-200 transition-colors"
+                           >
+                               <RefreshCw className="w-4 h-4 mr-2"/> Ver de nuevo
+                           </button>
+                           <button 
+                               onClick={() => setIsPresentationMode(false)}
+                               className="px-8 py-3 border border-white/30 text-white rounded-full font-bold hover:bg-white/10 transition-colors"
+                           >
+                               Cerrar
+                           </button>
+                       </div>
+                   </div>
+               )}
            </div>
        )}
     </div>

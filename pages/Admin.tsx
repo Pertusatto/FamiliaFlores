@@ -1,12 +1,13 @@
+
 import React, { useState, useEffect } from 'react';
 import { mockService } from '../services/mockService';
 import { UserRole, UserStatus, User, ContactMessage } from '../types';
-import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye, MessageSquare, Edit2, Save } from 'lucide-react';
+import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye, MessageSquare, Edit2, Save, Wrench, Image as ImageIcon, Camera } from 'lucide-react';
 
 export const Admin: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
-  const [activeTab, setActiveTab] = useState<'USERS' | 'PENDING' | 'NEWSLETTER' | 'MESSAGES'>('USERS');
+  const [activeTab, setActiveTab] = useState<'USERS' | 'PENDING' | 'NEWSLETTER' | 'MESSAGES' | 'SETTINGS'>('USERS');
   const [isCreating, setIsCreating] = useState(false);
   const [newUser, setNewUser] = useState({
       name: '',
@@ -28,6 +29,9 @@ export const Admin: React.FC = () => {
   const [approvingUser, setApprovingUser] = useState<string | null>(null);
   const [approveRole, setApproveRole] = useState<UserRole>(UserRole.FAMILIA);
 
+  // Settings State
+  const [currentLogo, setCurrentLogo] = useState('');
+
   useEffect(() => {
     refreshData();
   }, []);
@@ -37,6 +41,8 @@ export const Admin: React.FC = () => {
     setUsers(userData);
     const msgData = await mockService.getAdminMessages();
     setMessages(msgData);
+    const logo = await mockService.getLogoUrl();
+    setCurrentLogo(logo);
   };
 
   const handleDelete = async (id: string) => {
@@ -63,6 +69,13 @@ export const Admin: React.FC = () => {
       setApprovingUser(null);
   };
 
+  const handleVerifyEmail = async (id: string) => {
+      if(window.confirm("¿Confirmar manualmente el correo de este usuario? Podrá acceder sin verificar su email.")) {
+          await mockService.verifyUserEmail(id);
+          refreshData();
+      }
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
       e.preventDefault();
       if(!newUser.name || !newUser.email) return;
@@ -75,7 +88,8 @@ export const Admin: React.FC = () => {
           status: UserStatus.ACTIVE,
           avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(newUser.name)}&background=random`,
           newsletterSubscribed: true,
-          password: 'password'
+          password: 'password',
+          emailVerified: false
       });
 
       refreshData();
@@ -124,6 +138,15 @@ export const Admin: React.FC = () => {
       }
   };
 
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      const file = e.target.files[0];
+      const newUrl = await mockService.uploadFile(file);
+      await mockService.updateLogoUrl(newUrl);
+      refreshData();
+    }
+  };
+
   const filteredUsers = users.filter(u => 
     (u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     u.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -159,9 +182,12 @@ export const Admin: React.FC = () => {
                  <button onClick={() => setActiveTab('NEWSLETTER')} className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-colors ${activeTab === 'NEWSLETTER' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
                      <Send size={14}/> Boletín
                  </button>
+                 <button onClick={() => setActiveTab('SETTINGS')} className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-colors ${activeTab === 'SETTINGS' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-50'}`}>
+                     <Wrench size={14}/> Configuración
+                 </button>
              </div>
              
-             {activeTab !== 'NEWSLETTER' && activeTab !== 'MESSAGES' && (
+             {activeTab !== 'NEWSLETTER' && activeTab !== 'MESSAGES' && activeTab !== 'SETTINGS' && (
                 <div className="relative flex-1 md:max-w-xs">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
                     <input
@@ -185,8 +211,34 @@ export const Admin: React.FC = () => {
         </div>
       </div>
 
+      {activeTab === 'SETTINGS' && (
+          <div className="bg-white rounded-[2.5rem] shadow-sm border border-stone-100 p-10">
+              <h3 className="text-2xl font-serif font-bold text-stone-900 mb-8">Configuración General</h3>
+              
+              <div className="flex flex-col md:flex-row gap-10 items-start">
+                  <div className="bg-stone-50 p-8 rounded-3xl border border-stone-200 flex flex-col items-center text-center max-w-sm w-full">
+                      <div className="w-40 h-40 bg-white rounded-full flex items-center justify-center shadow-lg mb-6 overflow-hidden border-4 border-white relative group">
+                          {currentLogo ? (
+                              <img src={currentLogo} className="w-full h-full object-cover" alt="Logo Actual"/>
+                          ) : (
+                              <div className="w-full h-full bg-stone-200 animate-pulse"></div>
+                          )}
+                      </div>
+                      <h4 className="font-bold text-stone-800 text-lg mb-2">Logo Principal</h4>
+                      <p className="text-stone-500 text-sm mb-6">Este logo se muestra en la pantalla de inicio, login y barra lateral.</p>
+                      
+                      <label className="bg-zinc-900 text-white px-6 py-3 rounded-xl font-bold text-sm cursor-pointer hover:bg-black transition-colors flex items-center shadow-lg">
+                          <Camera className="w-4 h-4 mr-2"/> Cambiar Logo
+                          <input type="file" className="hidden" accept="image/*" onChange={handleLogoUpload}/>
+                      </label>
+                  </div>
+              </div>
+          </div>
+      )}
+
       {activeTab === 'NEWSLETTER' && (
           <div className="bg-white rounded-[2.5rem] shadow-xl border border-stone-100 overflow-hidden relative">
+              {/* Newsletter content same as before... */}
               <div className="absolute top-0 right-0 w-64 h-64 bg-rose-100/50 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
               
               <div className="p-12 text-center relative z-10">
@@ -279,6 +331,7 @@ export const Admin: React.FC = () => {
                         <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Usuario</th>
                         <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Rol</th>
                         <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Estado</th>
+                        <th className="px-8 py-6 text-left text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Email</th>
                         <th className="px-8 py-6 text-right text-xs font-bold text-stone-400 uppercase tracking-widest font-serif">Acciones</th>
                     </tr>
                     </thead>
@@ -330,6 +383,15 @@ export const Admin: React.FC = () => {
                                     <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-red-100 text-red-800">
                                         <UserX className="w-3 h-3 mr-1" /> {u.status}
                                     </span>
+                                )}
+                            </td>
+                            <td className="px-8 py-6 whitespace-nowrap">
+                                {u.emailVerified ? (
+                                    <span className="text-emerald-600 flex items-center text-xs font-bold"><Check size={14} className="mr-1"/> Verificado</span>
+                                ) : (
+                                    <button onClick={() => handleVerifyEmail(u.id)} className="text-orange-500 hover:text-orange-700 hover:underline flex items-center text-xs font-bold">
+                                        <ShieldAlert size={14} className="mr-1"/> Verificar Manual
+                                    </button>
                                 )}
                             </td>
                             <td className="px-8 py-6 whitespace-nowrap text-right text-sm font-medium">
@@ -389,7 +451,7 @@ export const Admin: React.FC = () => {
                     ))}
                     {filteredUsers.length === 0 && (
                         <tr>
-                            <td colSpan={4} className="px-8 py-6 text-center text-stone-400 italic">No se encontraron registros.</td>
+                            <td colSpan={5} className="px-8 py-6 text-center text-stone-400 italic">No se encontraron registros.</td>
                         </tr>
                     )}
                     </tbody>

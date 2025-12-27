@@ -45,6 +45,7 @@ export interface User {
   avatar?: string;
   newsletterSubscribed?: boolean;
   password?: string; // Added for Auth
+  emailVerified?: boolean; // New field for admin override
 }
 
 export interface Booking {

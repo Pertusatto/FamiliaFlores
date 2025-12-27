@@ -135,7 +135,12 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
     try {
         let avatarUrl = '';
         if (reqPhoto) {
-             avatarUrl = await mockService.uploadFile(reqPhoto);
+             try {
+                // Attempt upload. If it fails (e.g. unauth storage access), we proceed without photo.
+                avatarUrl = await mockService.uploadFile(reqPhoto);
+             } catch (uploadError) {
+                 console.warn("Registration: Avatar upload failed, proceeding with default avatar.", uploadError);
+             }
         }
 
         // Try Firebase Registration
@@ -150,32 +155,20 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
         setShowVerification(true);
         
     } catch (err: any) {
+        console.error("Registration failed:", err);
         if (err.code === 'auth/email-already-in-use') {
              setModalMessage({ type: 'error', text: 'El correo ya está registrado. ¿Iniciar sesión?' });
              return;
         }
-
-        // Fallback for Demo Mode (Mock Service)
-        const users = await mockService.getUsers();
-        if(users.find(u => u.email === reqEmail)) {
-            setModalMessage({ type: 'error', text: 'El correo ya está registrado.' });
-            return;
-        }
-        await mockService.addUser({
-            id: Date.now().toString(),
-            name: reqName,
-            email: reqEmail,
-            password: reqPassword,
-            role: reqRole,
-            status: reqRole === UserRole.ADMIN ? UserStatus.PENDING : UserStatus.ACTIVE,
-            avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(reqName)}&background=random`
-        });
         
-        // Success in demo mode - close modal and prep login
-        closeModal();
-        setEmail(reqEmail);
-        setPassword(reqPassword);
-        setError('¡Cuenta creada (Modo Demo)! Por favor inicia sesión.');
+        // General error
+        setModalMessage({ type: 'error', text: 'Error al crear cuenta: ' + (err.message || 'Intente de nuevo.') });
+        
+        /* 
+           NOTE: Fallback to "Demo Mode" (mockService.addUser) is disabled here to prevent 
+           creating zombie users in Firestore when Auth fails. 
+           If you are running without Firebase, enable the Mock Service fallback explicitly.
+        */
     }
 
     setReqName('');
@@ -211,7 +204,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
         if (err.code === 'auth/invalid-email') {
              setModalMessage({ type: 'error', text: 'Correo electrónico inválido.' });
         } else {
-             // For security reasons, often best not to reveal if user exists, but can handle specific codes if needed
              setModalMessage({ type: 'error', text: 'Hubo un error al enviar la solicitud.' });
         }
     }
@@ -276,28 +268,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
           ) : (
               // LOGIN SCREEN
               <>
-                <div className="mb-6">
-                    <button 
-                        type="button" 
-                        onClick={handleGoogleLogin}
-                        disabled={loading}
-                        className="w-full bg-white border border-stone-200 text-stone-700 py-3 rounded-2xl font-bold flex items-center justify-center hover:bg-stone-50 transition-colors shadow-sm mb-4"
-                    >
-                        {loading ? <Loader2 className="animate-spin w-5 h-5"/> : (
-                            <>
-                                <Globe className="w-5 h-5 mr-3 text-blue-500" /> 
-                                Acceder con Google
-                            </>
-                        )}
-                    </button>
-                    
-                    <div className="relative flex py-2 items-center">
-                        <div className="flex-grow border-t border-stone-100"></div>
-                        <span className="flex-shrink-0 mx-4 text-stone-300 text-xs font-bold uppercase">O usa tu correo</span>
-                        <div className="flex-grow border-t border-stone-100"></div>
-                    </div>
-                </div>
-
                 <form onSubmit={handleSubmit} className="space-y-6">
                     <div>
                     <label className="block text-sm font-bold text-stone-600 mb-2 font-serif">Correo Electrónico</label>
@@ -341,7 +311,29 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                     </button>
                 </form>
 
-                <div className="mt-10 pt-8 border-t border-stone-100 text-center">
+                <div className="mt-6 mb-6">
+                    <div className="relative flex py-2 items-center">
+                        <div className="flex-grow border-t border-stone-100"></div>
+                        <span className="flex-shrink-0 mx-4 text-stone-300 text-xs font-bold uppercase">O accede con Google</span>
+                        <div className="flex-grow border-t border-stone-100"></div>
+                    </div>
+
+                    <button 
+                        type="button" 
+                        onClick={handleGoogleLogin}
+                        disabled={loading}
+                        className="w-full bg-white border border-stone-200 text-stone-700 py-3 rounded-2xl font-bold flex items-center justify-center hover:bg-stone-50 transition-colors shadow-sm"
+                    >
+                        {loading ? <Loader2 className="animate-spin w-5 h-5"/> : (
+                            <>
+                                <Globe className="w-5 h-5 mr-3 text-blue-500" /> 
+                                Acceder con Google
+                            </>
+                        )}
+                    </button>
+                </div>
+
+                <div className="mt-8 pt-6 border-t border-stone-100 text-center">
                     <p className="text-stone-400 text-sm mb-4">¿Aún no tienes acceso?</p>
                     <button 
                         onClick={() => setShowRequestModal(true)}
@@ -381,26 +373,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                       </div>
                   ) : (
                       <>
-                        <button 
-                            type="button" 
-                            onClick={handleGoogleSignup}
-                            disabled={loading}
-                            className="w-full bg-white border border-stone-200 text-stone-700 py-3 rounded-2xl font-bold flex items-center justify-center hover:bg-stone-50 transition-colors shadow-sm mb-6"
-                        >
-                            {loading ? <Loader2 className="animate-spin w-5 h-5"/> : (
-                                <>
-                                    <Globe className="w-5 h-5 mr-3 text-blue-500" /> 
-                                    Registrarse con Google
-                                </>
-                            )}
-                        </button>
-
-                        <div className="relative flex py-2 items-center mb-6">
-                            <div className="flex-grow border-t border-stone-100"></div>
-                            <span className="flex-shrink-0 mx-4 text-stone-300 text-xs font-bold uppercase">O con correo</span>
-                            <div className="flex-grow border-t border-stone-100"></div>
-                        </div>
-
                         <form onSubmit={handleRequestAccount} className="space-y-4">
                           <div className="relative">
                               <UserIcon className="absolute left-4 top-3.5 w-5 h-5 text-stone-400"/>
@@ -475,6 +447,26 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                               Registrarse
                           </button>
                       </form>
+
+                      <div className="relative flex py-2 items-center mt-6 mb-4">
+                            <div className="flex-grow border-t border-stone-100"></div>
+                            <span className="flex-shrink-0 mx-4 text-stone-300 text-xs font-bold uppercase">O regístrate con Google</span>
+                            <div className="flex-grow border-t border-stone-100"></div>
+                      </div>
+
+                      <button 
+                            type="button" 
+                            onClick={handleGoogleSignup}
+                            disabled={loading}
+                            className="w-full bg-white border border-stone-200 text-stone-700 py-3 rounded-2xl font-bold flex items-center justify-center hover:bg-stone-50 transition-colors shadow-sm"
+                        >
+                            {loading ? <Loader2 className="animate-spin w-5 h-5"/> : (
+                                <>
+                                    <Globe className="w-5 h-5 mr-3 text-blue-500" /> 
+                                    Usar cuenta de Google
+                                </>
+                            )}
+                        </button>
                       </>
                   )}
               </div>

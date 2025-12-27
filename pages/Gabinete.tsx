@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { User, ChatMessage, Podcast } from '../types';
 import { mockService } from '../services/mockService';
 import { GoogleGenAI, Modality } from "@google/genai";
-import { Mic2, Send, Sparkles, Play, Pause, Radio, MessageSquare, Loader2, Volume2, Save, ScrollText, Music } from 'lucide-react';
+import { Mic2, Send, Sparkles, Play, Pause, Radio, MessageSquare, Loader2, Volume2, Save, ScrollText, Music, AlertTriangle } from 'lucide-react';
 import { RichText } from '../components/RichText';
 
 interface GabineteProps {
@@ -59,27 +59,81 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
   const [podcastStatus, setPodcastStatus] = useState('');
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioSourceRef = useRef<AudioBufferSourceNode | null>(null);
   
   const [savedPodcasts, setSavedPodcasts] = useState<Podcast[]>([]);
+
+  // Check for API Key validity
+  const hasApiKey = !!process.env.API_KEY;
 
   useEffect(() => {
     mockService.getPodcasts().then(setSavedPodcasts);
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    
+    // Cleanup audio context on unmount
+    return () => {
+        if (audioContextRef.current) {
+            audioContextRef.current.close();
+        }
+    };
   }, [messages]);
 
   const getContext = async () => {
+      // 1. Fetch data from all sections
       const members = await mockService.getTreeMembers();
       const posts = await mockService.getPosts();
       const velez = await mockService.getVelezContent();
-      
-      const treeStr = members.map(m => `${m.name} (n. ${m.birthDate || '?'}) - ${m.description || ''}`).join('; ');
-      const postsStr = posts.map(p => `Post de ${p.authorName}: ${p.title} - ${p.content}`).join('; ');
-      const velezStr = velez.description;
-      return `DATOS FAMILIARES:\nÁrbol: ${treeStr}\nMemorias: ${postsStr}\nLugar: ${velezStr}\n`;
+      const media = await mockService.getAllMedia();
+      const bookings = await mockService.getBookings();
+      const announcements = await mockService.getAnnouncements();
+      const events = await mockService.getHistoricalEvents();
+
+      let contextStr = "--- CONTEXTO COMPLETO DEL PORTAL FAMILIA FLORES ---\n\n";
+
+      // 2. Genealogy Summary
+      contextStr += "--- ÁRBOL GENEALÓGICO ---\n";
+      contextStr += members.map(m => `${m.name} (${m.birthDate || '?'}${m.deathDate ? ' - ' + m.deathDate : ''}): ${m.description || 'Sin bio'}`).join('\n') + "\n\n";
+
+      // 3. Memories / Posts
+      contextStr += "--- MEMORIAS Y POSTS RECIENTES ---\n";
+      contextStr += posts.slice(0, 10).map(p => `Título: "${p.title}" por ${p.authorName} (${new Date(p.date).toLocaleDateString()}). Contenido: ${p.content.substring(0, 100)}...`).join('\n') + "\n\n";
+
+      // 4. Album Highlights
+      contextStr += "--- ÁLBUM FAMILIAR (MUESTRA) ---\n";
+      const photoMedia = media.filter(m => m.type === 'PHOTO').slice(0, 5);
+      contextStr += photoMedia.map(m => `Foto: "${m.title}" subida por usuario ID ${m.uploaderId}. Descripción: ${m.description || 'Ninguna'}`).join('\n') + "\n\n";
+
+      // 5. Los Vélez Info
+      contextStr += "--- INFORMACIÓN DE LOS VÉLEZ ---\n";
+      contextStr += `Descripción: ${velez.description}\nPuntos de interés: ${velez.highlights.map(h => h.title).join(', ')}\n\n`;
+
+      // 6. Estancias / Bookings
+      contextStr += "--- ESTANCIAS Y VISITAS ---\n";
+      const confirmedBookings = bookings.filter(b => b.status === 'Confirmada');
+      if (confirmedBookings.length > 0) {
+          contextStr += confirmedBookings.map(b => `Visita confirmada de ${b.userName} del ${new Date(b.startDate).toLocaleDateString()} al ${new Date(b.endDate).toLocaleDateString()}`).join('\n') + "\n\n";
+      } else {
+          contextStr += "No hay visitas confirmadas próximas.\n\n";
+      }
+
+      // 7. Announcements
+      contextStr += "--- TABLÓN DE ANUNCIOS ---\n";
+      contextStr += announcements.map(a => `Anuncio (${a.date}): ${a.title} - ${a.message}`).join('\n') + "\n\n";
+
+      // 8. Historical Events
+      contextStr += "--- HISTORIA (ESPAÑA Y VÉLEZ) ---\n";
+      contextStr += events.map(e => `${e.year} (${e.type}): ${e.title} - ${e.description}`).join('\n') + "\n";
+
+      return contextStr;
   };
 
   const handleSendMessage = async () => {
       if(!input.trim()) return;
+      if(!hasApiKey) {
+          setMessages(prev => [...prev, { id: Date.now().toString(), role: 'model', text: 'Error de configuración: Falta la API Key de Google GenAI.', timestamp: new Date() }]);
+          return;
+      }
 
       const userMsg: ChatMessage = { id: Date.now().toString(), role: 'user', text: input, timestamp: new Date() };
       setMessages(prev => [...prev, userMsg]);
@@ -87,19 +141,21 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
       setIsTyping(true);
 
       try {
-          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || 'TEST_KEY_NO_ENV' });
+          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
           const context = await getContext();
           const systemPrompt = `
             Eres el "Archivero de la Familia Flores", una entidad atemporal y romántica. 
             No eres un asistente robotico, sino un guardián de recuerdos.
             Tu tono es nostálgico, poético, cálido y ligeramente solemne, como si narraras un cuento antiguo junto a una chimenea.
             Usas metáforas relacionadas con el tiempo, la naturaleza de Los Vélez (almendros, nieve, castillo) y los lazos de sangre.
-            Responde basándote estrictamente en los datos proporcionados, pero adórnalos con tu estilo único.
+            Tienes acceso a TODA la información del portal: árbol genealógico, fotos, visitas, noticias, historia local, etc.
+            Responde basándote estrictamente en los datos proporcionados en el contexto, pero adórnalos con tu estilo único.
+            Si te preguntan por alguien o algo que no está en los datos, di que "ese legajo se ha perdido" poéticamente.
           `;
           
           const response = await ai.models.generateContent({
               model: 'gemini-3-flash-preview',
-              contents: `Contexto:\n${context}\n\nPregunta del familiar: ${userMsg.text}`,
+              contents: `Contexto del Portal:\n${context}\n\nPregunta del familiar (${user.name}): ${userMsg.text}`,
               config: {
                   systemInstruction: systemPrompt
               }
@@ -122,31 +178,41 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
   };
 
   const handleGeneratePodcast = async () => {
+      if(!hasApiKey) {
+          setPodcastStatus('Error: Falta API Key');
+          return;
+      }
+
       setIsGeneratingPodcast(true);
       setAudioUrl(null);
+      stopAudio(); // Stop any currently playing audio
       
       const topic = isCustomTopic ? customTopic : podcastTopic;
 
       try {
-          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || 'TEST_KEY_NO_ENV' });
+          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
           const context = await getContext();
 
           // Step 1: Generate Script
-          setPodcastStatus('Conectando con el estudio...');
+          setPodcastStatus('Redactando guion...');
           
           const scriptPrompt = `
-            Genera un guion de radio breve (aprox 120 palabras) entre dos locutores amables, Paco y Charo.
-            Tema: ${topic}.
-            Datos familiares: ${context.substring(0, 1000)}...
+            Genera un guion de radio breve (aprox 120-150 palabras) entre dos locutores, Paco y Charo.
+            Tema del programa: ${topic}.
             
-            IMPORTANTE:
-            - Usa un lenguaje cercano, cálido y familiar.
-            - El tono debe ser alegre y respetuoso, celebrando la unión de la Familia Flores.
-            - Evita localismos exagerados, usa un español neutro pero cariñoso.
+            Usa la siguiente información del portal para enriquecer el guion:
+            ${context}
             
-            Formato exacto:
-            Paco: [texto]
-            Charo: [texto]
+            Instrucciones:
+            - Paco tiene un tono profundo, sereno y un poco sentimental. Le gusta la historia.
+            - Charo es alegre, vivaz y le encanta el cotilleo familiar y las novedades.
+            - Deben mencionar datos reales del contexto (nombres, fechas, eventos) si es pertinente al tema.
+            - Si el tema es "Resumen Semanal", menciona los últimos posts o anuncios.
+            - Formato estricto: Solo líneas que empiecen por "Paco:" o "Charo:".
+            
+            Ejemplo:
+            Paco: Hola familia Flores, hoy el viento sopla fuerte en el Castillo.
+            Charo: ¡Así es Paco! Y hablando de vientos, ¿viste la foto que subió Carlos?
           `;
 
           const scriptResponse = await ai.models.generateContent({
@@ -154,14 +220,16 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
               contents: scriptPrompt
           });
           
-          const scriptText = scriptResponse.text || "Paco: Hola familia. Charo: Bienvenidos a nuestra radio.";
+          const scriptText = scriptResponse.text;
           
+          if (!scriptText) throw new Error("No se pudo generar el guion.");
+
           // Step 2: Generate Audio
-          setPodcastStatus('Grabando en estudio...');
+          setPodcastStatus('Produciendo audio...');
           
           const ttsResponse = await ai.models.generateContent({
               model: 'gemini-2.5-flash-preview-tts',
-              contents: [{ parts: [{ text: `TTS the following conversation:\n${scriptText}` }] }],
+              contents: [{ parts: [{ text: scriptText }] }],
               config: {
                 responseModalities: [Modality.AUDIO],
                 speechConfig: {
@@ -192,31 +260,57 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
 
       } catch (error) {
           console.error(error);
-          setPodcastStatus('Error en el servicio AI.');
+          setPodcastStatus('Error técnico en el estudio.');
       } finally {
           setIsGeneratingPodcast(false);
       }
   };
 
+  const stopAudio = () => {
+      if (audioSourceRef.current) {
+          audioSourceRef.current.stop();
+          audioSourceRef.current = null;
+      }
+      setIsPlaying(false);
+  };
+
   const playAudio = async (base64: string) => {
       try {
+        if (isPlaying) {
+            stopAudio();
+            return;
+        }
+
         setIsPlaying(true);
-        const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({sampleRate: 24000});
+        
+        // Initialize Context on user gesture
+        if (!audioContextRef.current) {
+            audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({sampleRate: 24000});
+        }
+        
+        if (audioContextRef.current.state === 'suspended') {
+            await audioContextRef.current.resume();
+        }
+
         const audioBuffer = await decodeAudioData(
             decode(base64),
-            audioContext,
+            audioContextRef.current,
             24000,
             1
         );
         
-        const source = audioContext.createBufferSource();
+        const source = audioContextRef.current.createBufferSource();
         source.buffer = audioBuffer;
-        source.connect(audioContext.destination);
-        source.start();
+        source.connect(audioContextRef.current.destination);
         source.onended = () => setIsPlaying(false);
+        source.start();
+        
+        audioSourceRef.current = source;
+
       } catch (e) {
           console.error("Playback error", e);
           setIsPlaying(false);
+          setPodcastStatus('Error al reproducir audio.');
       }
   };
 
@@ -234,12 +328,12 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
       const pods = await mockService.getPodcasts();
       setSavedPodcasts(pods);
       setAudioUrl(null); // Clear current player
-      setPodcastStatus('Guardado en el repositorio.');
+      setPodcastStatus('Guardado en la fonoteca.');
   };
 
   return (
     <div className="space-y-6 p-6 h-[calc(100vh-6rem)] flex flex-col">
-       <div className="flex justify-between items-center">
+       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
             <h2 className="text-4xl font-serif font-bold text-zinc-900 flex items-center">
                 <Mic2 className="w-8 h-8 mr-3 text-rose-500" /> Gabinete
@@ -257,9 +351,16 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
           </div>
        </div>
 
+       {!hasApiKey && (
+           <div className="bg-orange-50 border border-orange-200 text-orange-700 px-4 py-3 rounded-2xl flex items-center shadow-sm">
+               <AlertTriangle className="w-5 h-5 mr-2"/>
+               <span className="font-bold text-sm">Advertencia: API Key no configurada. Las funciones de IA no responderán.</span>
+           </div>
+       )}
+
        {/* Radio Tab */}
        {activeTab === 'RADIO' && (
-           <div className="flex-1 flex gap-6 overflow-hidden">
+           <div className="flex-1 flex flex-col lg:flex-row gap-6 overflow-hidden">
                {/* Generator Panel */}
                <div className="flex-1 flex flex-col items-center justify-center">
                    <div className="bg-zinc-900 text-white p-10 rounded-[3rem] shadow-2xl w-full max-w-xl relative overflow-hidden border-4 border-zinc-800">
@@ -308,7 +409,8 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                                    </div>
                                    <button 
                                      onClick={handleGeneratePodcast}
-                                     className="w-full bg-rose-600 hover:bg-rose-700 text-white py-4 rounded-full font-bold shadow-lg shadow-rose-900/50 transition-all flex items-center justify-center"
+                                     disabled={!hasApiKey}
+                                     className="w-full bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white py-4 rounded-full font-bold shadow-lg shadow-rose-900/50 transition-all flex items-center justify-center"
                                    >
                                        <Sparkles className="w-5 h-5 mr-2"/> Generar Episodio
                                    </button>
@@ -323,17 +425,16 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                            )}
 
                            {audioUrl && !isGeneratingPodcast && (
-                               <div className="flex flex-col items-center w-full">
+                               <div className="flex flex-col items-center w-full animate-[fadeIn_0.5s_ease-out]">
                                    <div className="flex items-center gap-4 mb-6">
-                                       <button onClick={() => setAudioUrl(null)} className="text-zinc-500 hover:text-white transition-colors text-sm font-bold">
+                                       <button onClick={() => { stopAudio(); setAudioUrl(null); }} className="text-zinc-500 hover:text-white transition-colors text-sm font-bold">
                                            Descartar
                                        </button>
                                        <button 
                                          onClick={() => playAudio(audioUrl)}
-                                         disabled={isPlaying}
-                                         className="w-16 h-16 bg-rose-500 hover:bg-rose-400 rounded-full flex items-center justify-center shadow-xl transition-transform hover:scale-105 disabled:opacity-50 disabled:scale-100"
+                                         className="w-16 h-16 bg-rose-500 hover:bg-rose-400 rounded-full flex items-center justify-center shadow-xl transition-transform hover:scale-105"
                                        >
-                                           {isPlaying ? <Volume2 className="w-6 h-6 animate-pulse"/> : <Play className="w-6 h-6 ml-1" />}
+                                           {isPlaying ? <Pause className="w-6 h-6 ml-1" /> : <Play className="w-6 h-6 ml-1" />}
                                        </button>
                                        <button onClick={handleSavePodcast} className="text-rose-400 hover:text-rose-300 transition-colors text-sm font-bold flex items-center">
                                            <Save className="w-4 h-4 mr-1"/> Guardar
@@ -349,11 +450,11 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                </div>
 
                {/* Repository Panel */}
-               <div className="w-80 bg-white rounded-[2.5rem] p-6 shadow-sm border border-zinc-100 flex flex-col">
+               <div className="w-full lg:w-80 bg-white rounded-[2.5rem] p-6 shadow-sm border border-zinc-100 flex flex-col">
                    <h3 className="font-serif font-bold text-zinc-800 mb-4 flex items-center">
                        <Music className="w-5 h-5 mr-2 text-rose-500"/> Fonoteca
                    </h3>
-                   <div className="flex-1 overflow-y-auto space-y-3 pr-2">
+                   <div className="flex-1 overflow-y-auto space-y-3 pr-2 max-h-[400px] lg:max-h-none">
                        {savedPodcasts.length === 0 && <p className="text-xs text-zinc-400 italic text-center mt-10">No hay episodios guardados.</p>}
                        {savedPodcasts.map(pod => (
                            <div key={pod.id} className="bg-zinc-50 p-4 rounded-2xl hover:bg-rose-50/50 transition-colors group border border-transparent hover:border-rose-100">
@@ -361,10 +462,9 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                                <p className="text-[10px] text-zinc-400 mb-2">{new Date(pod.createdAt).toLocaleDateString()}</p>
                                <button 
                                   onClick={() => playAudio(pod.audioBase64)}
-                                  disabled={isPlaying}
                                   className="w-full bg-white border border-zinc-200 text-zinc-800 py-2 rounded-xl text-xs font-bold flex items-center justify-center hover:bg-zinc-800 hover:text-white transition-colors"
                                >
-                                   <Play className="w-3 h-3 mr-2"/> Reproducir
+                                   {isPlaying ? <Volume2 className="w-3 h-3 mr-2 animate-pulse"/> : <Play className="w-3 h-3 mr-2"/>} Reproducir
                                </button>
                            </div>
                        ))}
@@ -416,11 +516,12 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                          onChange={(e) => setInput(e.target.value)}
                          onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
                          placeholder="Pregunta al archivero..."
-                         className="flex-1 bg-transparent outline-none text-zinc-800 placeholder-zinc-400 font-serif"
+                         disabled={!hasApiKey}
+                         className="flex-1 bg-transparent outline-none text-zinc-800 placeholder-zinc-400 font-serif disabled:cursor-not-allowed"
                        />
                        <button 
                          onClick={handleSendMessage}
-                         disabled={!input.trim() || isTyping}
+                         disabled={!input.trim() || isTyping || !hasApiKey}
                          className="p-3 bg-zinc-900 text-white rounded-full hover:bg-rose-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                        >
                            <Send className="w-4 h-4" />

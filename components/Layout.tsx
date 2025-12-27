@@ -1,7 +1,9 @@
+
 import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
 import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera, Mail, HeartHandshake, User as UserIcon, Trash2, Save } from 'lucide-react';
 import { mockService } from '../services/mockService';
+import { authService } from '../services/authService';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -76,10 +78,25 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
 
   const handleDeleteAccount = async () => {
       if (!user) return;
-      if (window.confirm("¿Estás seguro de que quieres eliminar tu cuenta permanentemente? Esta acción no se puede deshacer.")) {
-          await mockService.deleteUser(user.id);
-          setProfileModalOpen(false);
-          onLogout();
+      if (window.confirm("¿Estás seguro de que quieres eliminar tu cuenta permanentemente? Esta acción no se puede deshacer y borrará todos tus datos.")) {
+          try {
+              // 1. Delete Firestore Data
+              await mockService.deleteUser(user.id);
+              // 2. Delete Auth Account
+              await authService.deleteAccount();
+              
+              setProfileModalOpen(false);
+              onLogout();
+          } catch (e: any) {
+              console.error(e);
+              if (e.code === 'auth/requires-recent-login') {
+                  alert("Por seguridad, debes volver a iniciar sesión antes de eliminar tu cuenta.");
+                  setProfileModalOpen(false);
+                  onLogout();
+              } else {
+                  alert("Hubo un error al eliminar la cuenta. Contacta al administrador.");
+              }
+          }
       }
   };
 
