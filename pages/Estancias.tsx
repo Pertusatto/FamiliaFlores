@@ -111,7 +111,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                {roomDetails.map(room => (
                  <div key={room.id} className="bg-white p-5 rounded-2xl border border-zinc-100 shadow-sm flex flex-col">
-                    {room.media.length > 0 && (
+                    {room.media && room.media.length > 0 && (
                       <img src={room.media[0].url} alt={room.id} className="w-full h-40 object-cover rounded-xl mb-4 bg-zinc-100"/>
                     )}
                     <h4 className="font-bold text-lg text-zinc-800 mb-2">{room.id}</h4>
