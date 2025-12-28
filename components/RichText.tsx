@@ -6,7 +6,7 @@ interface RichTextProps {
 }
 
 export const RichText: React.FC<RichTextProps> = ({ text, className }) => {
-  if (!text) return null;
+  if (!text || typeof text !== 'string') return null;
 
   const urlRegex = /(https?:\/\/[^\s]+)/g;
   

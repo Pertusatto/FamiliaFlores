@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
 import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera, Mail, HeartHandshake, User as UserIcon, Trash2, Save } from 'lucide-react';
@@ -14,6 +13,42 @@ interface LayoutProps {
   onUserUpdate?: (user: User) => void;
 }
 
+const NavItem = ({ 
+    page, 
+    icon: Icon, 
+    label, 
+    restrictedTo, 
+    userRole, 
+    isActive, 
+    onClick 
+}: { 
+    page: string, 
+    icon: any, 
+    label: string, 
+    restrictedTo?: UserRole[], 
+    userRole: UserRole, 
+    isActive: boolean, 
+    onClick: () => void 
+}) => {
+    if (restrictedTo && !restrictedTo.includes(userRole)) {
+        return null;
+    }
+
+    return (
+      <button
+        onClick={onClick}
+        className={`flex items-center w-full px-6 py-4 text-sm font-medium transition-all duration-300 rounded-2xl mb-2 ${
+          isActive 
+            ? 'bg-zinc-900 text-white shadow-lg shadow-zinc-200' 
+            : 'text-zinc-500 hover:bg-rose-50 hover:text-rose-900'
+        }`}
+      >
+        <Icon className={`w-5 h-5 mr-3 ${isActive ? 'text-rose-300' : 'text-zinc-400'}`} />
+        <span className="tracking-wide font-serif">{label}</span>
+      </button>
+    );
+};
+
 export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, currentPage, onNavigate, onUserUpdate }) => {
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [logoUrl, setLogoUrl] = useState('');
@@ -28,7 +63,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
           mockService.getLogoUrl().then(url => {
               if (url !== logoUrl) setLogoUrl(url);
           });
-      }, 2000); 
+      }, 5000); // Reduced frequency
       return () => clearInterval(interval);
   }, [logoUrl]);
 
@@ -102,31 +137,9 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
 
   if (!user) return <>{children}</>;
 
-  const NavItem = ({ page, icon: Icon, label, restrictedTo }: { page: string, icon: any, label: string, restrictedTo?: UserRole[] }) => {
-    if (restrictedTo && !restrictedTo.includes(user.role)) return null;
-    
-    // Visitante restrictions
-    if (user.role === UserRole.VISITANTE && (page === 'genealogy' || page === 'album' || page === 'admin' || page === 'games' || page === 'gabinete' || page === 'familia')) return null;
-    // Colaborador restrictions
-    if (user.role === UserRole.COLABORADOR && (page === 'album' || page === 'genealogy' || page === 'admin' || page === 'games' || page === 'gabinete' || page === 'familia')) return null;
-
-    const isActive = currentPage === page;
-    return (
-      <button
-        onClick={() => {
-          onNavigate(page);
-          setSidebarOpen(false);
-        }}
-        className={`flex items-center w-full px-6 py-4 text-sm font-medium transition-all duration-300 rounded-2xl mb-2 ${
-          isActive 
-            ? 'bg-zinc-900 text-white shadow-lg shadow-zinc-200' 
-            : 'text-zinc-500 hover:bg-rose-50 hover:text-rose-900'
-        }`}
-      >
-        <Icon className={`w-5 h-5 mr-3 ${isActive ? 'text-rose-300' : 'text-zinc-400'}`} />
-        <span className="tracking-wide font-serif">{label}</span>
-      </button>
-    );
+  const handleNavClick = (page: string) => {
+      onNavigate(page);
+      setSidebarOpen(false);
   };
 
   return (
@@ -220,17 +233,17 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
         </div>
 
         <nav className="flex-1 overflow-y-auto px-4 space-y-1">
-          <NavItem page="home" icon={Home} label="Inicio" />
-          <NavItem page="genealogy" icon={Users} label="Árbol Genealógico" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
-          <NavItem page="familia" icon={HeartHandshake} label="Comunidad" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
-          <NavItem page="album" icon={ImageIcon} label="Álbum Familiar" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
-          <NavItem page="memories" icon={BookOpen} label="Memorias" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
-          <NavItem page="games" icon={Gamepad2} label="Reto Familiar" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
-          <NavItem page="gabinete" icon={Mic2} label="Gabinete AI" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} />
-          <NavItem page="losvelez" icon={Map} label="Los Vélez" />
-          <NavItem page="estancias" icon={Calendar} label="Estancias" />
-          <NavItem page="fundacion" icon={Landmark} label="Fundación" />
-          <NavItem page="admin" icon={Settings} label="Administración" restrictedTo={[UserRole.ADMIN]} />
+          <NavItem page="home" icon={Home} label="Inicio" userRole={user.role} isActive={currentPage === 'home'} onClick={() => handleNavClick('home')} />
+          <NavItem page="genealogy" icon={Users} label="Árbol Genealógico" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} userRole={user.role} isActive={currentPage === 'genealogy'} onClick={() => handleNavClick('genealogy')} />
+          <NavItem page="familia" icon={HeartHandshake} label="Comunidad" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} userRole={user.role} isActive={currentPage === 'familia'} onClick={() => handleNavClick('familia')} />
+          <NavItem page="album" icon={ImageIcon} label="Álbum Familiar" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} userRole={user.role} isActive={currentPage === 'album'} onClick={() => handleNavClick('album')} />
+          <NavItem page="memories" icon={BookOpen} label="Memorias" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} userRole={user.role} isActive={currentPage === 'memories'} onClick={() => handleNavClick('memories')} />
+          <NavItem page="games" icon={Gamepad2} label="Reto Familiar" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} userRole={user.role} isActive={currentPage === 'games'} onClick={() => handleNavClick('games')} />
+          <NavItem page="gabinete" icon={Mic2} label="Gabinete AI" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} userRole={user.role} isActive={currentPage === 'gabinete'} onClick={() => handleNavClick('gabinete')} />
+          <NavItem page="losvelez" icon={Map} label="Los Vélez" userRole={user.role} isActive={currentPage === 'losvelez'} onClick={() => handleNavClick('losvelez')} />
+          <NavItem page="estancias" icon={Calendar} label="Estancias" userRole={user.role} isActive={currentPage === 'estancias'} onClick={() => handleNavClick('estancias')} />
+          <NavItem page="fundacion" icon={Landmark} label="Fundación" userRole={user.role} isActive={currentPage === 'fundacion'} onClick={() => handleNavClick('fundacion')} />
+          <NavItem page="admin" icon={Settings} label="Administración" restrictedTo={[UserRole.ADMIN]} userRole={user.role} isActive={currentPage === 'admin'} onClick={() => handleNavClick('admin')} />
         </nav>
 
         <div className="p-6 border-t border-zinc-50">
@@ -245,7 +258,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 pt-24 lg:pt-0 min-h-screen overflow-y-auto bg-stone-50 lg:p-6">
+      <main className="flex-1 pt-24 lg:pt-0 min-h-screen overflow-y-auto bg-stone-50 lg:p-6 relative z-0">
         <div className="max-w-7xl mx-auto lg:rounded-[2.5rem] min-h-[calc(100vh-3rem)]">
           {children}
         </div>
