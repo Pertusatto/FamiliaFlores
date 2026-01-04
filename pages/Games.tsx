@@ -1,7 +1,8 @@
+
 import React, { useState, useEffect } from 'react';
-import { User, Question, QuizResult, MediaType } from '../types';
+import { User, Question, QuizResult, MediaType, UserRole } from '../types';
 import { mockService } from '../services/mockService';
-import { Trophy, Play, CheckCircle, XCircle, BrainCircuit } from 'lucide-react';
+import { Trophy, Play, CheckCircle, XCircle, BrainCircuit, Trash2 } from 'lucide-react';
 
 interface GamesProps {
   user: User;
@@ -74,25 +75,38 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
         
         let q: Question = { id: `q-g-${i}`, text: '', options: [], correctAnswer: '' };
 
-        if(type < 0.33 && target.birthDate) {
+        if(type < 0.25 && target.birthDate) {
             const year = target.birthDate.split('-')[0];
             q.text = `¿En qué año nació ${target.name}?`;
             q.correctAnswer = year;
             q.options = shuffle([year, (parseInt(year)-2).toString(), (parseInt(year)+5).toString(), (parseInt(year)+1).toString()]);
-        } else if (type < 0.66 && target.fatherId) {
+        } else if (type < 0.50 && target.fatherId) {
              const father = members.find(m => m.id === target.fatherId);
              if(father) {
                  q.text = `¿Quién es el padre de ${target.name}?`;
                  q.correctAnswer = father.name;
                  const others = members.filter(m => m.id !== father.id).slice(0,3).map(m => m.name);
                  q.options = shuffle([father.name, ...others]);
-             } else { continue; } // Retry or skip
-        } else {
-             q.text = `¿Quién aparece en el árbol como "${target.name}"?`;
-             q.correctAnswer = target.name; // Simple identity
-             const others = members.filter(m => m.id !== target.id).slice(0,3).map(m => m.name);
-             q.options = shuffle([target.name, ...others]);
+             }
+        } else if (type < 0.75 && target.motherId) {
+             const mother = members.find(m => m.id === target.motherId);
+             if(mother) {
+                 q.text = `¿Quién es la madre de ${target.name}?`;
+                 q.correctAnswer = mother.name;
+                 const others = members.filter(m => m.id !== mother.id).slice(0,3).map(m => m.name);
+                 q.options = shuffle([mother.name, ...others]);
+             }
+        } else if (target.birthPlace) {
+             q.text = `¿Dónde nació ${target.name}?`;
+             q.correctAnswer = target.birthPlace;
+             // Generate distractors based on other members' birthplaces or generic ones
+             const knownPlaces = Array.from(new Set(members.map(m => m.birthPlace).filter(p => p && p !== target.birthPlace))) as string[];
+             const genericPlaces = ['Vélez-Blanco', 'Lorca', 'Granada', 'Almería', 'Madrid', 'Murcia'];
+             const pool = [...knownPlaces, ...genericPlaces].filter(p => p !== target.birthPlace);
+             const others = shuffle(pool).slice(0, 3);
+             q.options = shuffle([target.birthPlace, ...others]);
         }
+        
         if(q.text) newQuestions.push(q);
     }
 
@@ -100,7 +114,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
     for(let i=0; i<2; i++) {
         if(posts.length === 0) break;
         const target = posts[Math.floor(Math.random() * posts.length)];
-        const snippet = target.content.substring(0, 20) + "...";
+        const snippet = target.content.substring(0, 30) + "...";
         
         let q: Question = { id: `q-mem-${i}`, text: '', options: [], correctAnswer: '' };
         
@@ -108,17 +122,21 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
         q.text = `¿Quién escribió la memoria que empieza con: "${snippet}"?`;
         q.correctAnswer = target.authorName;
         const otherUsers = users.filter(u => u.name !== target.authorName).slice(0,3).map(u => u.name);
+        // Fill options if not enough users
+        while(otherUsers.length < 3) otherUsers.push('Familiar Anónimo');
+        
         q.options = shuffle([target.authorName, ...otherUsers]);
         
         newQuestions.push(q);
     }
 
     // Ensure we have at least 10 (fill with generic if not enough data)
+    let fillIndex = 0;
     while(newQuestions.length < 10) {
         newQuestions.push({
-            id: `q-gen-${newQuestions.length}`,
+            id: `q-gen-${fillIndex++}`,
             text: '¿En qué provincia está Vélez-Blanco?',
-            options: ['Almería', 'Granada', 'Murcia', 'Jaén'],
+            options: shuffle(['Almería', 'Granada', 'Murcia', 'Jaén']),
             correctAnswer: 'Almería'
         });
     }
@@ -153,6 +171,14 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
       });
       const lb = await mockService.getLeaderboard();
       setLeaderboard(lb);
+  };
+
+  const handleDeleteScore = async (id: string) => {
+      if(window.confirm("¿Eliminar este resultado del ranking?")) {
+          await mockService.deleteScore(id);
+          const lb = await mockService.getLeaderboard();
+          setLeaderboard(lb);
+      }
   };
 
   return (
@@ -246,7 +272,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
                </div>
                <div className="divide-y divide-zinc-50">
                    {leaderboard.map((entry, idx) => (
-                       <div key={idx} className="p-6 flex items-center justify-between hover:bg-rose-50/30 transition-colors">
+                       <div key={idx} className="p-6 flex items-center justify-between hover:bg-rose-50/30 transition-colors group">
                            <div className="flex items-center space-x-6">
                                <span className={`w-8 h-8 flex items-center justify-center rounded-full font-bold text-sm
                                    ${idx === 0 ? 'bg-yellow-100 text-yellow-700' : 
@@ -259,11 +285,25 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
                                    <p className="text-xs text-zinc-400">{new Date(entry.date).toLocaleDateString()}</p>
                                </div>
                            </div>
-                           <div className="font-serif font-bold text-xl text-rose-500">
-                               {entry.score} pts
+                           <div className="flex items-center gap-4">
+                               <div className="font-serif font-bold text-xl text-rose-500">
+                                   {entry.score} pts
+                               </div>
+                               {user.role === UserRole.ADMIN && entry.id && (
+                                   <button 
+                                       onClick={() => handleDeleteScore(entry.id!)}
+                                       className="p-2 text-zinc-300 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors"
+                                       title="Eliminar resultado"
+                                   >
+                                       <Trash2 size={16}/>
+                                   </button>
+                               )}
                            </div>
                        </div>
                    ))}
+                   {leaderboard.length === 0 && (
+                       <div className="p-8 text-center text-zinc-400 italic">No hay resultados todavía.</div>
+                   )}
                </div>
            </div>
        )}

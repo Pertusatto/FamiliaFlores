@@ -1,6 +1,7 @@
-import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail, RoomMedia } from '../types';
+
+import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail, RoomMedia, VisitLog, GlobalSettings } from '../types';
 import { db, storage } from '../firebase';
-import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, getDoc, addDoc, query, where } from 'firebase/firestore';
+import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, getDoc, addDoc, query, where, orderBy, limit, getCountFromServer } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 
 const ENABLE_FIRESTORE = true;
@@ -14,6 +15,12 @@ const MOCK_USERS: User[] = [
   { id: '2', name: 'Carlos Flores', email: 'carlos@flores.com', role: UserRole.FAMILIA, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/201', newsletterSubscribed: true, password: 'password', emailVerified: true },
   { id: '3', name: 'Elena Visitante', email: 'elena@guest.com', role: UserRole.VISITANTE, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/202', newsletterSubscribed: false, password: 'password', emailVerified: true },
   { id: '4', name: 'Mario Mantenimiento', email: 'mario@work.com', role: UserRole.COLABORADOR, status: UserStatus.ACTIVE, avatar: 'https://picsum.photos/203', newsletterSubscribed: false, password: 'password', emailVerified: true },
+];
+
+const MOCK_VISITS: VisitLog[] = [
+    { id: 'v1', userId: '1', userName: 'Admin Flores', role: UserRole.ADMIN, timestamp: new Date(Date.now() - 86400000).toISOString() },
+    { id: 'v2', userId: '2', userName: 'Carlos Flores', role: UserRole.FAMILIA, timestamp: new Date(Date.now() - 172800000).toISOString() },
+    { id: 'v3', userId: '2', userName: 'Carlos Flores', role: UserRole.FAMILIA, timestamp: new Date().toISOString() }
 ];
 
 const MOCK_ANNOUNCEMENTS: Announcement[] = [
@@ -122,8 +129,8 @@ const MOCK_POSTS: Post[] = [
 ];
 
 const MOCK_LEADERBOARD: QuizResult[] = [
-    { userId: '2', userName: 'Carlos Flores', score: 8, date: new Date().toISOString() },
-    { userId: '1', userName: 'Admin Flores', score: 10, date: new Date().toISOString() }
+    { id: 'q1', userId: '2', userName: 'Carlos Flores', score: 8, date: new Date().toISOString() },
+    { id: 'q2', userId: '1', userName: 'Admin Flores', score: 10, date: new Date().toISOString() }
 ];
 
 const MOCK_FUNDACION_BLOCKS: FundacionBlock[] = [
@@ -152,9 +159,11 @@ const MOCK_MESSAGES: ContactMessage[] = [
 
 const STORAGE_KEYS = {
   LOGO: 'ff_logo',
+  GLOBAL_SETTINGS: 'ff_settings',
   USERS: 'ff_users',
   BOOKINGS: 'ff_bookings',
   ROOM_DETAILS: 'ff_room_details',
+  ESTANCIAS_INFO: 'ff_estancias_info',
   TREE: 'ff_tree',
   ANNOUNCEMENTS: 'ff_announcements',
   FOLDERS: 'ff_folders',
@@ -164,7 +173,8 @@ const STORAGE_KEYS = {
   SCORES: 'ff_scores',
   PODCASTS: 'ff_podcasts',
   FUNDACION: 'ff_fundacion',
-  MESSAGES: 'ff_messages'
+  MESSAGES: 'ff_messages',
+  VISITS: 'ff_visits'
 };
 
 // --- DATA SERVICE INTERFACE ---
@@ -172,6 +182,8 @@ interface IDataService {
     uploadFile(file: File): Promise<string>;
     getLogoUrl(): Promise<string>;
     updateLogoUrl(url: string): Promise<void>;
+    getGlobalSettings(): Promise<GlobalSettings>;
+    updateGlobalSettings(settings: GlobalSettings): Promise<void>;
     login(email: string, password?: string): Promise<User | undefined>;
     getUsers(): Promise<User[]>;
     addUser(user: User): Promise<void>;
@@ -198,11 +210,14 @@ interface IDataService {
     deleteBooking(id: string): Promise<void>;
     getRoomDetails(): Promise<RoomDetail[]>;
     updateRoomDetails(details: RoomDetail): Promise<void>;
+    deleteRoomDetail(id: string): Promise<void>;
+    getEstanciasInfo(): Promise<string>;
+    updateEstanciasInfo(text: string): Promise<void>;
     getTreeMembers(): Promise<TreeMember[]>;
     addTreeMember(member: TreeMember): Promise<void>;
     updateTreeMember(member: TreeMember): Promise<void>;
     deleteTreeMember(id: string): Promise<void>;
-    getHierarchicalTree(): Promise<any>;
+    getHierarchicalTree(direction?: 'DESCENDANTS' | 'ANCESTORS', focusId?: string): Promise<any>;
     getHistoricalEvents(): Promise<HistoricalEvent[]>;
     getFolders(): Promise<MediaFolder[]>;
     addFolder(folder: MediaFolder): Promise<void>;
@@ -213,6 +228,7 @@ interface IDataService {
     addMedia(item: MediaItem): Promise<void>;
     updateMedia(item: MediaItem): Promise<void>;
     deleteMedia(id: string): Promise<void>;
+    getMediaByUrl(url: string): Promise<MediaItem | undefined>;
     getVelezContent(): Promise<LosVelezContent>;
     updateVelezContent(content: LosVelezContent): Promise<void>;
     getPosts(role?: UserRole): Promise<Post[]>;
@@ -223,88 +239,112 @@ interface IDataService {
     addCommentToPost(postId: string, comment: Comment): Promise<void>;
     getLeaderboard(): Promise<QuizResult[]>;
     addScore(result: QuizResult): Promise<void>;
+    deleteScore(id: string): Promise<void>;
     getPodcasts(): Promise<Podcast[]>;
     addPodcast(podcast: Podcast): Promise<void>;
+    deletePodcast(id: string): Promise<void>;
     getFundacionBlocks(): Promise<FundacionBlock[]>;
     addFundacionBlock(block: FundacionBlock): Promise<void>;
     updateFundacionBlock(block: FundacionBlock): Promise<void>;
     deleteFundacionBlock(id: string): Promise<void>;
     verifyUserEmail(id: string): Promise<void>;
+    logVisit(visit: VisitLog): Promise<void>;
+    getVisits(): Promise<VisitLog[]>;
+    getVisitStats(): Promise<{ total: number, today: number }>;
 }
 
-// Helper for Hierarchical Tree with Virtual Root
-function buildHierarchy(members: TreeMember[]) {
+// Helper for Hierarchical Tree with Virtual Root (Supports Multiple Disconnected Trees)
+function buildHierarchy(members: TreeMember[], direction: 'DESCENDANTS' | 'ANCESTORS' = 'DESCENDANTS', focusId?: string) {
     if (members.length === 0) return null;
     
-    // 1. Identify all nodes that HAVE parents.
-    const hasParents = new Set<string>();
+    // 1. Map all members by ID for easy access
+    const membersById = new Map<string, TreeMember>();
+    members.forEach(m => membersById.set(m.id, m));
+
+    // --- ANCESTORS MODE (Parents to the right) ---
+    if (direction === 'ANCESTORS' && focusId) {
+        const root = membersById.get(focusId);
+        if (!root) return null;
+
+        const buildAncestors = (member: TreeMember): any => {
+            const parents = [];
+            if (member.fatherId && membersById.has(member.fatherId)) parents.push(membersById.get(member.fatherId)!);
+            if (member.motherId && membersById.has(member.motherId)) parents.push(membersById.get(member.motherId)!);
+            
+            return {
+                ...member,
+                children: parents.length > 0 ? parents.map(buildAncestors) : undefined
+            };
+        };
+
+        return {
+            id: 'VIRTUAL_ROOT',
+            name: 'Antepasados',
+            children: [buildAncestors(root)]
+        };
+    }
+
+    // --- DESCENDANTS MODE (Children to the right) ---
+    // 2. Identify potential roots
+    const allRoots: TreeMember[] = [];
+
     members.forEach(m => {
-        if (m.fatherId) hasParents.add(m.id);
-        if (m.motherId) hasParents.add(m.id);
-    });
+        const hasFather = m.fatherId && membersById.has(m.fatherId);
+        const hasMother = m.motherId && membersById.has(m.motherId);
 
-    // 2. Identify Roots. 
-    // Logic: A member is a root if they have no parents in the tree.
-    // AND if they have a spouse who is also a candidate for root, we must pick ONE to be the primary root.
-    // The tie-breaker should favor the one who has children (bloodline) or is older (legacy ID).
-    let roots = members.filter(m => {
-        if (hasParents.has(m.id)) return false; // Has parents, not a root.
-
-        if (m.spouseId) {
-            const spouse = members.find(s => s.id === m.spouseId);
-            if (spouse) {
-                // If spouse has parents, spouse is definitely the descendant/link. 'm' is sidecar.
-                if (hasParents.has(spouse.id)) return false;
-
-                // Both have no parents. Determine who should be the root node.
-                // 1. Prefer member with linked children
-                const mChildren = members.filter(c => c.fatherId === m.id || c.motherId === m.id).length;
-                const sChildren = members.filter(c => c.fatherId === spouse.id || c.motherId === spouse.id).length;
-
-                if (sChildren > mChildren) return false; // Spouse has more children, let spouse be root
+        if (!hasFather && !hasMother) {
+            // This is a top-level node in the current graph
+            if (m.spouseId && membersById.has(m.spouseId)) {
+                const spouse = membersById.get(m.spouseId)!;
+                // Check if spouse has parents. If spouse has parents, spouse is child, so 'm' is definitely a root or married-in root.
+                const spouseHasParents = (spouse.fatherId && membersById.has(spouse.fatherId)) || (spouse.motherId && membersById.has(spouse.motherId));
                 
-                if (sChildren === mChildren) {
-                     // 2. Tie-breaker: Prefer 'older' ID (shorter ID usually implies legacy/seed data, or lexicographically smaller)
-                     // If 'm' is newer (longer ID or larger string), 'm' should NOT be root.
-                     const mIsNewer = m.id.length > spouse.id.length || (m.id.length === spouse.id.length && m.id > spouse.id);
-                     if (mIsNewer) return false;
+                if (!spouseHasParents) {
+                    // Tie-breaker: Use alphabetical ID order
+                    if (m.id < spouse.id) {
+                        allRoots.push(m);
+                    }
+                } else {
+                    // Spouse has parents, so 'm' is the root of this sub-branch (married in)
+                    // FIX: If spouse has parents, 'm' marries into the family at a lower level.
+                    // 'm' should NOT be added to allRoots. It will be rendered as a sidecar spouse of the existing member.
                 }
+            } else {
+                allRoots.push(m);
             }
         }
-        return true;
     });
 
-    // 3. Filter connected roots only (Spouse or Children) to separate from isolated orphans
-    // A root is "connected" if it has a spouse OR if it is a parent to someone.
-    roots = roots.filter(r => {
-        const hasSpouse = !!r.spouseId;
-        const hasChildren = members.some(child => child.fatherId === r.id || child.motherId === r.id);
-        return hasSpouse || hasChildren;
-    });
-
-    if (roots.length === 0) return null;
-
-    // 4. Recursive Build
+    // 3. Recursive Build Function
     const buildNode = (member: TreeMember): any => {
+      // Find all children where this member is father or mother
       const children = members.filter(m => m.fatherId === member.id || m.motherId === member.id);
+      
+      // Sort children by birthdate
       children.sort((a,b) => (a.birthDate || '9999').localeCompare(b.birthDate || '9999'));
-      return { ...member, children: children.length > 0 ? children.map(buildNode) : undefined };
+      
+      return { 
+          ...member, 
+          children: children.length > 0 ? children.map(buildNode) : undefined 
+      };
     };
 
-    // Return a Virtual Root holding all family trees
+    // 4. Return Virtual Root connecting all actual roots
     return {
         id: 'VIRTUAL_ROOT',
-        name: 'Root',
-        children: roots.map(buildNode)
+        name: 'Bosque Familiar',
+        children: allRoots.map(buildNode)
     };
 }
 
 // --- LOCAL STORAGE IMPLEMENTATION ---
 class LocalService implements IDataService {
   private logoUrl: string;
+  private globalSettings: GlobalSettings;
   private users: User[];
   private bookings: Booking[];
   private roomDetails: RoomDetail[];
+  private estanciasInfo: string;
   private treeMembers: TreeMember[];
   private announcements: Announcement[];
   private folders: MediaFolder[];
@@ -316,12 +356,15 @@ class LocalService implements IDataService {
   private fundacionBlocks: FundacionBlock[];
   private historicalEvents: HistoricalEvent[];
   private messages: ContactMessage[];
+  private visits: VisitLog[];
 
   constructor() {
     this.logoUrl = this.load(STORAGE_KEYS.LOGO, DEFAULT_LOGO);
+    this.globalSettings = this.load(STORAGE_KEYS.GLOBAL_SETTINGS, { backgroundColor: '#fafaf9', uploadedBackgrounds: [] });
     this.users = this.load(STORAGE_KEYS.USERS, MOCK_USERS);
     this.bookings = this.load(STORAGE_KEYS.BOOKINGS, MOCK_BOOKINGS);
     this.roomDetails = this.load(STORAGE_KEYS.ROOM_DETAILS, MOCK_ROOM_DETAILS);
+    this.estanciasInfo = this.load(STORAGE_KEYS.ESTANCIAS_INFO, 'Normas de la casa y detalles de convivencia.');
     this.treeMembers = this.load(STORAGE_KEYS.TREE, MOCK_TREE_MEMBERS);
     this.announcements = this.load(STORAGE_KEYS.ANNOUNCEMENTS, MOCK_ANNOUNCEMENTS);
     this.folders = this.load(STORAGE_KEYS.FOLDERS, MOCK_FOLDERS);
@@ -333,6 +376,7 @@ class LocalService implements IDataService {
     this.fundacionBlocks = this.load(STORAGE_KEYS.FUNDACION, MOCK_FUNDACION_BLOCKS);
     this.historicalEvents = MOCK_HISTORY;
     this.messages = this.load(STORAGE_KEYS.MESSAGES, MOCK_MESSAGES);
+    this.visits = this.load(STORAGE_KEYS.VISITS, MOCK_VISITS);
 
     // Self-healing Admin
     const adminEmail = 'admin@flores.com';
@@ -371,6 +415,9 @@ class LocalService implements IDataService {
   async getLogoUrl() { await this.delay(); return this.logoUrl; }
   async updateLogoUrl(url: string) { await this.delay(); this.logoUrl = url; this.save(STORAGE_KEYS.LOGO, this.logoUrl); }
   
+  async getGlobalSettings() { await this.delay(); return this.globalSettings; }
+  async updateGlobalSettings(settings: GlobalSettings) { await this.delay(); this.globalSettings = settings; this.save(STORAGE_KEYS.GLOBAL_SETTINGS, this.globalSettings); }
+
   async login(email: string, password?: string) {
       await this.delay(300);
       const user = this.users.find(u => u.email.toLowerCase() === email.toLowerCase().trim());
@@ -431,15 +478,19 @@ class LocalService implements IDataService {
 
   async getRoomDetails() { await this.delay(); return [...this.roomDetails]; }
   async updateRoomDetails(details: RoomDetail) { await this.delay(); const idx = this.roomDetails.findIndex(r => r.id === details.id); if(idx !== -1) { this.roomDetails[idx] = details; } else { this.roomDetails.push(details); } this.save(STORAGE_KEYS.ROOM_DETAILS, this.roomDetails); }
+  async deleteRoomDetail(id: string) { await this.delay(); this.roomDetails = this.roomDetails.filter(r => r.id !== id); this.save(STORAGE_KEYS.ROOM_DETAILS, this.roomDetails); }
+  
+  async getEstanciasInfo() { await this.delay(); return this.estanciasInfo; }
+  async updateEstanciasInfo(text: string) { await this.delay(); this.estanciasInfo = text; this.save(STORAGE_KEYS.ESTANCIAS_INFO, this.estanciasInfo); }
 
   async getTreeMembers() { await this.delay(); return [...this.treeMembers]; }
   async addTreeMember(member: TreeMember) { await this.delay(); if(!member.id) member.id = this.generateId(); this.treeMembers.push(member); this.save(STORAGE_KEYS.TREE, this.treeMembers); }
   async updateTreeMember(member: TreeMember) { await this.delay(); const idx = this.treeMembers.findIndex(m => m.id === member.id); if(idx !== -1) { this.treeMembers[idx] = member; this.save(STORAGE_KEYS.TREE, this.treeMembers); } }
   async deleteTreeMember(id: string) { await this.delay(); this.treeMembers = this.treeMembers.filter(m => m.id !== id).map(m => ({ ...m, fatherId: m.fatherId === id ? undefined : m.fatherId, motherId: m.motherId === id ? undefined : m.motherId, spouseId: m.spouseId === id ? undefined : m.spouseId })); this.save(STORAGE_KEYS.TREE, this.treeMembers); }
   
-  async getHierarchicalTree() {
+  async getHierarchicalTree(direction: 'DESCENDANTS' | 'ANCESTORS' = 'DESCENDANTS', focusId?: string) {
     await this.delay();
-    return buildHierarchy(this.treeMembers);
+    return buildHierarchy(this.treeMembers, direction, focusId);
   }
 
   async getHistoricalEvents() { await this.delay(); return [...this.historicalEvents]; }
@@ -453,27 +504,44 @@ class LocalService implements IDataService {
   async addMedia(item: MediaItem) { await this.delay(); if(!item.id) item.id = this.generateId(); this.media.push(item); this.save(STORAGE_KEYS.MEDIA, this.media); }
   async updateMedia(item: MediaItem) { await this.delay(); const idx = this.media.findIndex(m => m.id === item.id); if(idx !== -1) { this.media[idx] = item; this.save(STORAGE_KEYS.MEDIA, this.media); } }
   async deleteMedia(id: string) { await this.delay(); this.media = this.media.filter(m => m.id !== id); this.save(STORAGE_KEYS.MEDIA, this.media); }
+  async getMediaByUrl(url: string) { await this.delay(); return this.media.find(m => m.url === url); }
 
   async getVelezContent() { await this.delay(); return {...this.velezContent}; }
   async updateVelezContent(content: LosVelezContent) { await this.delay(); this.velezContent = content; this.save(STORAGE_KEYS.VELEZ, this.velezContent); }
 
-  async getPosts() { await this.delay(); return [...this.posts]; }
+  async getPosts(role?: UserRole) { await this.delay(); return [...this.posts]; }
   async addPost(post: Post) { await this.delay(); if(!post.id) post.id = this.generateId(); this.posts.unshift(post); this.save(STORAGE_KEYS.POSTS, this.posts); }
   async updatePost(post: Post) { await this.delay(); const idx = this.posts.findIndex(p => p.id === post.id); if(idx !== -1) { this.posts[idx] = post; this.save(STORAGE_KEYS.POSTS, this.posts); } }
   async deletePost(id: string) { await this.delay(); this.posts = this.posts.filter(p => p.id !== id); this.save(STORAGE_KEYS.POSTS, this.posts); }
   async toggleLikePost(postId: string, userId: string) { await this.delay(); const post = this.posts.find(p => p.id === postId); if(post) { if(!post.likes) post.likes = []; if(post.likes.includes(userId)) { post.likes = post.likes.filter(id => id !== userId); } else { post.likes.push(userId); } this.save(STORAGE_KEYS.POSTS, this.posts); } }
   async addCommentToPost(postId: string, comment: Comment) { await this.delay(); const post = this.posts.find(p => p.id === postId); if(post) { if(!post.comments) post.comments = []; if(!comment.id) comment.id = this.generateId(); post.comments.push(comment); this.save(STORAGE_KEYS.POSTS, this.posts); } }
 
-  async getLeaderboard() { await this.delay(); return this.leaderboard.sort((a,b) => b.score - a.score); }
-  async addScore(result: QuizResult) { await this.delay(); this.leaderboard.push(result); this.save(STORAGE_KEYS.SCORES, this.leaderboard); }
+  async getLeaderboard() { 
+      await this.delay();
+      return [...this.leaderboard].sort((a,b) => b.score - a.score);
+  }
+  async addScore(result: QuizResult) { await this.delay(); if(!result.id) result.id = this.generateId(); this.leaderboard.push(result); this.save(STORAGE_KEYS.SCORES, this.leaderboard); }
+  async deleteScore(id: string) { await this.delay(); this.leaderboard = this.leaderboard.filter(r => r.id !== id); this.save(STORAGE_KEYS.SCORES, this.leaderboard); }
 
   async getPodcasts() { await this.delay(); return this.podcasts.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()); }
   async addPodcast(podcast: Podcast) { await this.delay(); if(!podcast.id) podcast.id = this.generateId(); this.podcasts.push(podcast); this.save(STORAGE_KEYS.PODCASTS, this.podcasts); }
+  async deletePodcast(id: string) { await this.delay(); this.podcasts = this.podcasts.filter(p => p.id !== id); this.save(STORAGE_KEYS.PODCASTS, this.podcasts); }
 
   async getFundacionBlocks() { await this.delay(); return this.fundacionBlocks.sort((a,b) => a.order - b.order); }
   async addFundacionBlock(block: FundacionBlock) { await this.delay(); if(!block.id) block.id = this.generateId(); this.fundacionBlocks.push(block); this.save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); }
   async updateFundacionBlock(block: FundacionBlock) { await this.delay(); const idx = this.fundacionBlocks.findIndex(b => b.id === block.id); if(idx !== -1) { this.fundacionBlocks[idx] = block; this.save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); } }
   async deleteFundacionBlock(id: string) { await this.delay(); this.fundacionBlocks = this.fundacionBlocks.filter(b => b.id !== id); this.save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); }
+
+  async logVisit(visit: VisitLog) { await this.delay(); if(!visit.id) visit.id = this.generateId(); this.visits.push(visit); this.save(STORAGE_KEYS.VISITS, this.visits); }
+  async getVisits() { await this.delay(); return [...this.visits]; }
+  
+  async getVisitStats() {
+      await this.delay();
+      const now = new Date();
+      const todayStr = now.toISOString().split('T')[0];
+      const todayCount = this.visits.filter(v => v.timestamp.startsWith(todayStr)).length;
+      return { total: this.visits.length, today: todayCount };
+  }
 }
 
 // --- FIRESTORE IMPLEMENTATION ---
@@ -506,6 +574,14 @@ class FirestoreDataService implements IDataService {
   
   async updateLogoUrl(url: string) { 
       await setDoc(doc(db, 'settings', 'logo'), { url }, { merge: true });
+  }
+
+  async getGlobalSettings() { 
+      return await this.getDocument<GlobalSettings>('settings', 'global', { backgroundColor: '#fafaf9', uploadedBackgrounds: [] });
+  }
+  
+  async updateGlobalSettings(settings: GlobalSettings) { 
+      await setDoc(doc(db, 'settings', 'global'), settings, { merge: true });
   }
   
   async login(email: string, password?: string) {
@@ -566,15 +642,24 @@ class FirestoreDataService implements IDataService {
 
   async getRoomDetails() { return await this.getCollection<RoomDetail>('room_details'); }
   async updateRoomDetails(details: RoomDetail) { await setDoc(doc(db, 'room_details', details.id), details); }
+  async deleteRoomDetail(id: string) { await deleteDoc(doc(db, 'room_details', id)); }
+
+  async getEstanciasInfo() { 
+      const docData = await this.getDocument<{text: string}>('settings', 'estancias_info', { text: '' });
+      return docData.text || '';
+  }
+  async updateEstanciasInfo(text: string) { 
+      await setDoc(doc(db, 'settings', 'estancias_info'), { text }, { merge: true });
+  }
 
   async getTreeMembers() { return await this.getCollection<TreeMember>('tree_members'); }
   async addTreeMember(member: TreeMember) { await setDoc(doc(db, 'tree_members', member.id), member); }
   async updateTreeMember(member: TreeMember) { await updateDoc(doc(db, 'tree_members', member.id), member); }
   async deleteTreeMember(id: string) { await deleteDoc(doc(db, 'tree_members', id)); }
   
-  async getHierarchicalTree() {
+  async getHierarchicalTree(direction: 'DESCENDANTS' | 'ANCESTORS' = 'DESCENDANTS', focusId?: string) {
       const members = await this.getTreeMembers();
-      return buildHierarchy(members);
+      return buildHierarchy(members, direction, focusId);
   }
 
   async getHistoricalEvents() { return MOCK_HISTORY; } // Usually this would be static or from a config collection
@@ -599,6 +684,14 @@ class FirestoreDataService implements IDataService {
   async addMedia(item: MediaItem) { await setDoc(doc(db, 'media', item.id), item); }
   async updateMedia(item: MediaItem) { await updateDoc(doc(db, 'media', item.id), item); }
   async deleteMedia(id: string) { await deleteDoc(doc(db, 'media', id)); }
+  async getMediaByUrl(url: string) {
+      const q = query(collection(db, 'media'), where('url', '==', url), limit(1));
+      const querySnapshot = await getDocs(q);
+      if (!querySnapshot.empty) {
+          return { id: querySnapshot.docs[0].id, ...querySnapshot.docs[0].data() } as MediaItem;
+      }
+      return undefined;
+  }
 
   async getVelezContent() { return await this.getDocument<LosVelezContent>('settings', 'velez', INITIAL_VELEZ_CONTENT); }
   async updateVelezContent(content: LosVelezContent) { await setDoc(doc(db, 'settings', 'velez'), content); }
@@ -634,12 +727,14 @@ class FirestoreDataService implements IDataService {
       return results.sort((a,b) => b.score - a.score);
   }
   async addScore(result: QuizResult) { await addDoc(collection(db, 'scores'), result); }
+  async deleteScore(id: string) { await deleteDoc(doc(db, 'scores', id)); }
 
   async getPodcasts() { 
       const pods = await this.getCollection<Podcast>('podcasts');
       return pods.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
   async addPodcast(podcast: Podcast) { await setDoc(doc(db, 'podcasts', podcast.id), podcast); }
+  async deletePodcast(id: string) { await deleteDoc(doc(db, 'podcasts', id)); }
 
   async getFundacionBlocks() { 
       const blocks = await this.getCollection<FundacionBlock>('fundacion');
@@ -648,6 +743,24 @@ class FirestoreDataService implements IDataService {
   async addFundacionBlock(block: FundacionBlock) { await setDoc(doc(db, 'fundacion', block.id), block); }
   async updateFundacionBlock(block: FundacionBlock) { await updateDoc(doc(db, 'fundacion', block.id), block); }
   async deleteFundacionBlock(id: string) { await deleteDoc(doc(db, 'fundacion', id)); }
+
+  async logVisit(visit: VisitLog) { await addDoc(collection(db, 'visits'), visit); }
+  async getVisits() { return await this.getCollection<VisitLog>('visits'); }
+  
+  async getVisitStats() {
+      const coll = collection(db, 'visits');
+      const snapshot = await getCountFromServer(coll);
+      
+      const today = new Date();
+      today.setHours(0,0,0,0);
+      const qToday = query(coll, where('timestamp', '>=', today.toISOString()));
+      const snapshotToday = await getCountFromServer(qToday);
+      
+      return { 
+          total: snapshot.data().count, 
+          today: snapshotToday.data().count 
+      };
+  }
 }
 
 export const mockService = ENABLE_FIRESTORE ? new FirestoreDataService() : new LocalService();

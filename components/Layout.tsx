@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
 import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera, Mail, HeartHandshake, User as UserIcon, Trash2, Save } from 'lucide-react';
@@ -52,18 +53,28 @@ const NavItem = ({
 export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, currentPage, onNavigate, onUserUpdate }) => {
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [logoUrl, setLogoUrl] = useState('');
+  const [globalSettings, setGlobalSettings] = useState<{backgroundColor?: string, backgroundImage?: string}>({});
   
   // Profile Modal State
   const [isProfileModalOpen, setProfileModalOpen] = useState(false);
   const [profileForm, setProfileForm] = useState({ name: '', email: '' });
 
   useEffect(() => {
-      mockService.getLogoUrl().then(setLogoUrl);
-      const interval = setInterval(() => {
-          mockService.getLogoUrl().then(url => {
-              if (url !== logoUrl) setLogoUrl(url);
-          });
-      }, 5000); // Reduced frequency
+      const fetchData = async () => {
+          const logo = await mockService.getLogoUrl();
+          setLogoUrl(logo);
+          const settings = await mockService.getGlobalSettings();
+          setGlobalSettings(settings);
+      };
+      
+      fetchData();
+      
+      const interval = setInterval(async () => {
+          const logo = await mockService.getLogoUrl();
+          if (logo !== logoUrl) setLogoUrl(logo);
+          const settings = await mockService.getGlobalSettings();
+          setGlobalSettings(settings);
+      }, 5000); 
       return () => clearInterval(interval);
   }, [logoUrl]);
 
@@ -142,8 +153,16 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       setSidebarOpen(false);
   };
 
+  const containerStyle = {
+      backgroundColor: globalSettings.backgroundColor || '#fafaf9',
+      backgroundImage: globalSettings.backgroundImage ? `url(${globalSettings.backgroundImage})` : 'none',
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+      backgroundAttachment: 'fixed'
+  };
+
   return (
-    <div className="min-h-screen bg-stone-50 flex font-sans text-zinc-800">
+    <div className="min-h-screen flex font-sans text-zinc-800 transition-colors duration-500" style={containerStyle}>
       {/* Mobile Header */}
       <div className="lg:hidden fixed top-0 w-full bg-zinc-900 z-20 px-6 py-4 flex justify-between items-center shadow-md">
         <div className="flex items-center space-x-3">
@@ -258,7 +277,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 pt-24 lg:pt-0 min-h-screen overflow-y-auto bg-stone-50 lg:p-6 relative z-0">
+      <main className="flex-1 pt-24 lg:pt-0 min-h-screen overflow-y-auto lg:p-6 relative z-0">
         <div className="max-w-7xl mx-auto lg:rounded-[2.5rem] min-h-[calc(100vh-3rem)]">
           {children}
         </div>

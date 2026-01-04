@@ -1,42 +1,42 @@
+
 import React, { useState, useEffect, useRef } from 'react';
-import { User, ChatMessage, Podcast } from '../types';
+import { User, ChatMessage, Podcast, UserRole } from '../types';
 import { mockService } from '../services/mockService';
 import { GoogleGenAI, Modality } from "@google/genai";
-import { Mic2, Send, Sparkles, Play, Pause, Radio, MessageSquare, Loader2, Volume2, Save, ScrollText, Music, AlertTriangle } from 'lucide-react';
+import { Mic2, Send, Sparkles, Play, Pause, Radio, MessageSquare, Loader2, Volume2, Save, ScrollText, Music, AlertTriangle, Trash2 } from 'lucide-react';
 import { RichText } from '../components/RichText';
 
 interface GabineteProps {
   user: User;
 }
 
-// Audio Decoding Helpers
-function decode(base64: string) {
+// Robust Audio Decoding Helper
+async function decodeAudio(base64: string, ctx: AudioContext): Promise<AudioBuffer> {
   const binaryString = atob(base64);
   const len = binaryString.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
+  // Ensure we have an even number of bytes for 16-bit PCM
+  const safeLen = len - (len % 2);
+  const bytes = new Uint8Array(safeLen);
+  
+  for (let i = 0; i < safeLen; i++) {
     bytes[i] = binaryString.charCodeAt(i);
   }
-  return bytes;
-}
-
-async function decodeAudioData(
-  data: Uint8Array,
-  ctx: AudioContext,
-  sampleRate: number = 24000,
-  numChannels: number = 1,
-): Promise<AudioBuffer> {
-  const dataInt16 = new Int16Array(data.buffer);
-  const frameCount = dataInt16.length / numChannels;
-  const buffer = ctx.createBuffer(numChannels, frameCount, sampleRate);
-
-  for (let channel = 0; channel < numChannels; channel++) {
-    const channelData = buffer.getChannelData(channel);
-    for (let i = 0; i < frameCount; i++) {
-      channelData[i] = dataInt16[i * numChannels + channel] / 32768.0;
-    }
+  
+  // Create Int16 view of the PCM data
+  const pcmData = new Int16Array(bytes.buffer);
+  
+  // Gemini TTS model uses 24kHz sample rate
+  const sampleRate = 24000; 
+  
+  const audioBuffer = ctx.createBuffer(1, pcmData.length, sampleRate);
+  const channelData = audioBuffer.getChannelData(0);
+  
+  for (let i = 0; i < pcmData.length; i++) {
+    // Normalize 16-bit signed integer to float range [-1.0, 1.0]
+    channelData[i] = pcmData[i] / 32768.0;
   }
-  return buffer;
+  
+  return audioBuffer;
 }
 
 export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
@@ -44,7 +44,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
   
   // Archivero (Chat) State
   const [messages, setMessages] = useState<ChatMessage[]>([
-      { id: '1', role: 'model', text: `Bienvenido al gabinete, ${user.name}. Soy el Archivero de la Familia Flores. Guardo los ecos del pasado y las historias que el viento de Los Vélez nos susurra. ¿Qué memoria deseas despertar hoy?`, timestamp: new Date() }
+      { id: '1', role: 'model', text: `Saludos, ${user.name}. Soy el Archivero de la Familia Flores. El fondo documental está a su disposición. ¿Qué registro o dato histórico desea consultar hoy?`, timestamp: new Date() }
   ]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -64,12 +64,8 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
   
   const [savedPodcasts, setSavedPodcasts] = useState<Podcast[]>([]);
 
-  // Check for API Key validity
-  const hasApiKey = !!process.env.API_KEY;
-
   useEffect(() => {
     mockService.getPodcasts().then(setSavedPodcasts);
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     
     // Cleanup audio context on unmount
     return () => {
@@ -77,61 +73,72 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
             audioContextRef.current.close();
         }
     };
+  }, []);
+
+  useEffect(() => {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   const getContext = async () => {
-      // 1. Fetch data from all sections
-      const members = await mockService.getTreeMembers();
-      const posts = await mockService.getPosts();
-      const velez = await mockService.getVelezContent();
-      const media = await mockService.getAllMedia();
-      const bookings = await mockService.getBookings();
-      const announcements = await mockService.getAnnouncements();
-      const events = await mockService.getHistoricalEvents();
+      try {
+          // 1. Fetch data from all sections
+          const members = await mockService.getTreeMembers();
+          const posts = await mockService.getPosts();
+          const velez = await mockService.getVelezContent();
+          const media = await mockService.getAllMedia();
+          const bookings = await mockService.getBookings();
+          const announcements = await mockService.getAnnouncements();
+          const events = await mockService.getHistoricalEvents();
 
-      let contextStr = "--- CONTEXTO COMPLETO DEL PORTAL FAMILIA FLORES ---\n\n";
+          let contextStr = "--- CONTEXTO COMPLETO DEL PORTAL FAMILIA FLORES ---\n\n";
 
-      // 2. Genealogy Summary
-      contextStr += "--- ÁRBOL GENEALÓGICO ---\n";
-      contextStr += members.map(m => `${m.name} (${m.birthDate || '?'}${m.deathDate ? ' - ' + m.deathDate : ''}): ${m.description || 'Sin bio'}`).join('\n') + "\n\n";
+          // 2. Genealogy Summary
+          contextStr += "--- ÁRBOL GENEALÓGICO ---\n";
+          contextStr += members.map(m => `${m.name} (${m.birthDate || '?'}${m.deathDate ? ' - ' + m.deathDate : ''}): ${m.description || 'Sin bio'}`).join('\n') + "\n\n";
 
-      // 3. Memories / Posts
-      contextStr += "--- MEMORIAS Y POSTS RECIENTES ---\n";
-      contextStr += posts.slice(0, 10).map(p => `Título: "${p.title}" por ${p.authorName} (${new Date(p.date).toLocaleDateString()}). Contenido: ${p.content.substring(0, 100)}...`).join('\n') + "\n\n";
+          // 3. Memories / Posts
+          contextStr += "--- MEMORIAS Y POSTS RECIENTES ---\n";
+          contextStr += posts.slice(0, 10).map(p => `Título: "${p.title}" por ${p.authorName} (${new Date(p.date).toLocaleDateString()}). Contenido: ${p.content.substring(0, 100)}...`).join('\n') + "\n\n";
 
-      // 4. Album Highlights
-      contextStr += "--- ÁLBUM FAMILIAR (MUESTRA) ---\n";
-      const photoMedia = media.filter(m => m.type === 'PHOTO').slice(0, 5);
-      contextStr += photoMedia.map(m => `Foto: "${m.title}" subida por usuario ID ${m.uploaderId}. Descripción: ${m.description || 'Ninguna'}`).join('\n') + "\n\n";
+          // 4. Album Highlights
+          contextStr += "--- ÁLBUM FAMILIAR (MUESTRA) ---\n";
+          const photoMedia = media.filter(m => m.type === 'PHOTO').slice(0, 5);
+          contextStr += photoMedia.map(m => `Foto: "${m.title}" subida por usuario ID ${m.uploaderId}. Descripción: ${m.description || 'Ninguna'}`).join('\n') + "\n\n";
 
-      // 5. Los Vélez Info
-      contextStr += "--- INFORMACIÓN DE LOS VÉLEZ ---\n";
-      contextStr += `Descripción: ${velez.description}\nPuntos de interés: ${velez.highlights.map(h => h.title).join(', ')}\n\n`;
+          // 5. Los Vélez Info
+          contextStr += "--- INFORMACIÓN DE LOS VÉLEZ ---\n";
+          contextStr += `Descripción: ${velez.description}\nPuntos de interés: ${velez.highlights.map(h => h.title).join(', ')}\n\n`;
 
-      // 6. Estancias / Bookings
-      contextStr += "--- ESTANCIAS Y VISITAS ---\n";
-      const confirmedBookings = bookings.filter(b => b.status === 'Confirmada');
-      if (confirmedBookings.length > 0) {
-          contextStr += confirmedBookings.map(b => `Visita confirmada de ${b.userName} del ${new Date(b.startDate).toLocaleDateString()} al ${new Date(b.endDate).toLocaleDateString()}`).join('\n') + "\n\n";
-      } else {
-          contextStr += "No hay visitas confirmadas próximas.\n\n";
+          // 6. Estancias / Bookings
+          contextStr += "--- ESTANCIAS Y VISITAS ---\n";
+          const confirmedBookings = bookings.filter(b => b.status === 'Confirmada');
+          if (confirmedBookings.length > 0) {
+              contextStr += confirmedBookings.map(b => `Visita confirmada de ${b.userName} del ${new Date(b.startDate).toLocaleDateString()} al ${new Date(b.endDate).toLocaleDateString()}`).join('\n') + "\n\n";
+          } else {
+              contextStr += "No hay visitas confirmadas próximas.\n\n";
+          }
+
+          // 7. Announcements
+          contextStr += "--- TABLÓN DE ANUNCIOS ---\n";
+          contextStr += announcements.map(a => `Anuncio (${a.date}): ${a.title} - ${a.message}`).join('\n') + "\n\n";
+
+          // 8. Historical Events
+          contextStr += "--- HISTORIA (ESPAÑA Y VÉLEZ) ---\n";
+          contextStr += events.map(e => `${e.year} (${e.type}): ${e.title} - ${e.description}`).join('\n') + "\n";
+
+          return contextStr;
+      } catch (e) {
+          console.error("Error gathering context", e);
+          return "Contexto no disponible por error técnico.";
       }
-
-      // 7. Announcements
-      contextStr += "--- TABLÓN DE ANUNCIOS ---\n";
-      contextStr += announcements.map(a => `Anuncio (${a.date}): ${a.title} - ${a.message}`).join('\n') + "\n\n";
-
-      // 8. Historical Events
-      contextStr += "--- HISTORIA (ESPAÑA Y VÉLEZ) ---\n";
-      contextStr += events.map(e => `${e.year} (${e.type}): ${e.title} - ${e.description}`).join('\n') + "\n";
-
-      return contextStr;
   };
 
   const handleSendMessage = async () => {
       if(!input.trim()) return;
-      if(!hasApiKey) {
-          setMessages(prev => [...prev, { id: Date.now().toString(), role: 'model', text: 'Error de configuración: Falta la API Key de Google GenAI.', timestamp: new Date() }]);
+      
+      const apiKey = process.env.API_KEY;
+      if (!apiKey) {
+          setMessages(prev => [...prev, { id: Date.now().toString(), role: 'model', text: 'Error: API Key no configurada.', timestamp: new Date() }]);
           return;
       }
 
@@ -141,21 +148,22 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
       setIsTyping(true);
 
       try {
-          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+          const ai = new GoogleGenAI({ apiKey: apiKey });
           const context = await getContext();
           const systemPrompt = `
-            Eres el "Archivero de la Familia Flores", una entidad atemporal y romántica. 
-            No eres un asistente robotico, sino un guardián de recuerdos.
-            Tu tono es nostálgico, poético, cálido y ligeramente solemne, como si narraras un cuento antiguo junto a una chimenea.
-            Usas metáforas relacionadas con el tiempo, la naturaleza de Los Vélez (almendros, nieve, castillo) y los lazos de sangre.
-            Tienes acceso a TODA la información del portal: árbol genealógico, fotos, visitas, noticias, historia local, etc.
-            Responde basándote estrictamente en los datos proporcionados en el contexto, pero adórnalos con tu estilo único.
-            Si te preguntan por alguien o algo que no está en los datos, di que "ese legajo se ha perdido" poéticamente.
+            Eres el Archivero oficial de la Familia Flores.
+            Tu función es actuar como un historiador profesional y riguroso encargado de custodiar y divulgar la memoria familiar.
+            
+            Instrucciones de tono y estilo:
+            - Utiliza un lenguaje técnico propio de la historiografía y la archivística (ej. "según los registros", "consta en el archivo", "fuentes documentales").
+            - Mantén un tono formal, preciso y académico, pero evita ser excesivamente florido, poético o dramático. Sé conciso y directo.
+            - Basa tus respuestas estrictamente en los datos proporcionados en el contexto (árbol genealógico, memorias, cronologías).
+            - Si te preguntan por datos que no existen en el contexto, indica que existe una "laguna documental" o que "no constan registros" al respecto.
           `;
           
           const response = await ai.models.generateContent({
               model: 'gemini-3-flash-preview',
-              contents: `Contexto del Portal:\n${context}\n\nPregunta del familiar (${user.name}): ${userMsg.text}`,
+              contents: `Contexto del Portal:\n${context}\n\nConsulta del usuario (${user.name}): ${userMsg.text}`,
               config: {
                   systemInstruction: systemPrompt
               }
@@ -164,21 +172,22 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
           const aiMsg: ChatMessage = { 
               id: (Date.now()+1).toString(), 
               role: 'model', 
-              text: response.text || 'Mis pergaminos están borrosos... no encuentro esa respuesta en la niebla del tiempo.', 
+              text: response.text || 'No he podido recuperar esa información del archivo en este momento.', 
               timestamp: new Date() 
           };
           setMessages(prev => [...prev, aiMsg]);
 
       } catch (error) {
           console.error(error);
-          setMessages(prev => [...prev, { id: Date.now().toString(), role: 'model', text: 'El viento ha cortado la conexión con los archivos antiguos...', timestamp: new Date() }]);
+          setMessages(prev => [...prev, { id: Date.now().toString(), role: 'model', text: 'Ha ocurrido un error técnico al consultar el archivo.', timestamp: new Date() }]);
       } finally {
           setIsTyping(false);
       }
   };
 
   const handleGeneratePodcast = async () => {
-      if(!hasApiKey) {
+      const apiKey = process.env.API_KEY;
+      if(!apiKey) {
           setPodcastStatus('Error: Falta API Key');
           return;
       }
@@ -190,7 +199,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
       const topic = isCustomTopic ? customTopic : podcastTopic;
 
       try {
-          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+          const ai = new GoogleGenAI({ apiKey: apiKey });
           const context = await getContext();
 
           // Step 1: Generate Script
@@ -268,7 +277,11 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
 
   const stopAudio = () => {
       if (audioSourceRef.current) {
-          audioSourceRef.current.stop();
+          try {
+            audioSourceRef.current.stop();
+          } catch(e) {
+              // Ignore already stopped errors
+          }
           audioSourceRef.current = null;
       }
       setIsPlaying(false);
@@ -278,26 +291,23 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
       try {
         if (isPlaying) {
             stopAudio();
-            return;
+            // If clicking the same one, just stop. If different (future feature), we would play.
+            if (audioUrl === base64 && isPlaying) return;
         }
 
         setIsPlaying(true);
         
-        // Initialize Context on user gesture
+        // Initialize Context on user gesture without hardcoded sampleRate to allow system default
         if (!audioContextRef.current) {
-            audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({sampleRate: 24000});
+            audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
         }
         
         if (audioContextRef.current.state === 'suspended') {
             await audioContextRef.current.resume();
         }
 
-        const audioBuffer = await decodeAudioData(
-            decode(base64),
-            audioContextRef.current,
-            24000,
-            1
-        );
+        // Decode using the robust helper
+        const audioBuffer = await decodeAudio(base64, audioContextRef.current);
         
         const source = audioContextRef.current.createBufferSource();
         source.buffer = audioBuffer;
@@ -331,6 +341,14 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
       setPodcastStatus('Guardado en la fonoteca.');
   };
 
+  const handleDeletePodcast = async (id: string) => {
+      if(window.confirm('¿Eliminar este episodio de la fonoteca?')) {
+          await mockService.deletePodcast(id);
+          const pods = await mockService.getPodcasts();
+          setSavedPodcasts(pods);
+      }
+  };
+
   return (
     <div className="space-y-6 p-6 h-[calc(100vh-6rem)] flex flex-col">
        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -350,13 +368,6 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
              </button>
           </div>
        </div>
-
-       {!hasApiKey && (
-           <div className="bg-orange-50 border border-orange-200 text-orange-700 px-4 py-3 rounded-2xl flex items-center shadow-sm">
-               <AlertTriangle className="w-5 h-5 mr-2"/>
-               <span className="font-bold text-sm">Advertencia: API Key no configurada. Las funciones de IA no responderán.</span>
-           </div>
-       )}
 
        {/* Radio Tab */}
        {activeTab === 'RADIO' && (
@@ -409,7 +420,6 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                                    </div>
                                    <button 
                                      onClick={handleGeneratePodcast}
-                                     disabled={!hasApiKey}
                                      className="w-full bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white py-4 rounded-full font-bold shadow-lg shadow-rose-900/50 transition-all flex items-center justify-center"
                                    >
                                        <Sparkles className="w-5 h-5 mr-2"/> Generar Episodio
@@ -457,14 +467,25 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                    <div className="flex-1 overflow-y-auto space-y-3 pr-2 max-h-[400px] lg:max-h-none">
                        {savedPodcasts.length === 0 && <p className="text-xs text-zinc-400 italic text-center mt-10">No hay episodios guardados.</p>}
                        {savedPodcasts.map(pod => (
-                           <div key={pod.id} className="bg-zinc-50 p-4 rounded-2xl hover:bg-rose-50/50 transition-colors group border border-transparent hover:border-rose-100">
-                               <p className="text-xs font-bold text-rose-500 mb-1 line-clamp-1">{pod.topic}</p>
-                               <p className="text-[10px] text-zinc-400 mb-2">{new Date(pod.createdAt).toLocaleDateString()}</p>
+                           <div key={pod.id} className="bg-zinc-50 p-4 rounded-2xl hover:bg-rose-50/50 transition-colors group border border-transparent hover:border-rose-100 relative">
+                               <p className="text-xs font-bold text-rose-500 mb-1 line-clamp-1 pr-6">{pod.topic}</p>
+                               <p className="text-xs text-zinc-400 mb-2">{new Date(pod.createdAt).toLocaleDateString()}</p>
+                               
+                               {/* Delete Button for Admin */}
+                               {user.role === UserRole.ADMIN && (
+                                   <button 
+                                     onClick={() => handleDeletePodcast(pod.id)}
+                                     className="absolute top-3 right-3 text-zinc-300 hover:text-red-500 transition-colors"
+                                   >
+                                       <Trash2 size={14}/>
+                                   </button>
+                               )}
+
                                <button 
                                   onClick={() => playAudio(pod.audioBase64)}
                                   className="w-full bg-white border border-zinc-200 text-zinc-800 py-2 rounded-xl text-xs font-bold flex items-center justify-center hover:bg-zinc-800 hover:text-white transition-colors"
                                >
-                                   {isPlaying ? <Volume2 className="w-3 h-3 mr-2 animate-pulse"/> : <Play className="w-3 h-3 mr-2"/>} Reproducir
+                                   {isPlaying && audioUrl === pod.audioBase64 ? <Volume2 className="w-3 h-3 mr-2 animate-pulse"/> : <Play className="w-3 h-3 mr-2"/>} Reproducir
                                </button>
                            </div>
                        ))}
@@ -516,12 +537,11 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                          onChange={(e) => setInput(e.target.value)}
                          onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
                          placeholder="Pregunta al archivero..."
-                         disabled={!hasApiKey}
-                         className="flex-1 bg-transparent outline-none text-zinc-800 placeholder-zinc-400 font-serif disabled:cursor-not-allowed"
+                         className="flex-1 bg-transparent outline-none text-zinc-800 placeholder-zinc-400 font-serif"
                        />
                        <button 
                          onClick={handleSendMessage}
-                         disabled={!input.trim() || isTyping || !hasApiKey}
+                         disabled={!input.trim() || isTyping}
                          className="p-3 bg-zinc-900 text-white rounded-full hover:bg-rose-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                        >
                            <Send className="w-4 h-4" />

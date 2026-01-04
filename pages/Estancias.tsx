@@ -1,9 +1,11 @@
+
 import React, { useState, useEffect } from 'react';
-import { User, Booking, Announcement, RoomDetail, RoomType, BookingStatus } from '../types';
+import { User, Booking, Announcement, RoomDetail, BookingStatus, UserRole, MediaType } from '../types';
 import { mockService } from '../services/mockService';
-import { Info, Plus } from 'lucide-react';
+import { Info, Plus, Edit3, Save, X, Image as ImageIcon, Upload, Loader2, Trash2, Home, Check, Calendar as CalendarIcon } from 'lucide-react';
 import { parseISO, isWithinInterval, format, addDays, startOfMonth, endOfMonth, eachDayOfInterval } from 'date-fns';
 import { es } from 'date-fns/locale';
+import { RichText } from '../components/RichText';
 
 interface EstanciasProps {
   user: User;
@@ -14,6 +16,27 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [roomDetails, setRoomDetails] = useState<RoomDetail[]>([]);
   const [currentDate, setCurrentDate] = useState(new Date());
+  
+  // General Info Block State
+  const [infoText, setInfoText] = useState('');
+  const [isEditingInfo, setIsEditingInfo] = useState(false);
+  const [editedInfoText, setEditedInfoText] = useState('');
+
+  // Room Editing State
+  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
+  const [tempRoomData, setTempRoomData] = useState<RoomDetail | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isCreatingRoom, setIsCreatingRoom] = useState(false);
+
+  // Booking Request State
+  const [isRequesting, setIsRequesting] = useState(false);
+  const [requestForm, setRequestForm] = useState({
+      startDate: '',
+      endDate: '',
+      selectedRooms: [] as string[]
+  });
+
+  const isAdmin = user.role === UserRole.ADMIN;
 
   useEffect(() => { 
       refreshData();
@@ -24,20 +47,117 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
           const b = await mockService.getBookings();
           const a = await mockService.getAnnouncements();
           const r = await mockService.getRoomDetails();
+          const i = await mockService.getEstanciasInfo();
           setBookings(b || []);
           setAnnouncements(a || []);
           setRoomDetails(r || []);
+          setInfoText(i || '');
       } catch (err) {
           console.error("Error loading Estancias data:", err);
       }
   };
 
-  const getRoomStatusForDay = (date: Date, room: RoomType) => {
+  const handleSaveInfo = async () => {
+      await mockService.updateEstanciasInfo(editedInfoText);
+      setInfoText(editedInfoText);
+      setIsEditingInfo(false);
+  };
+
+  const handleEditRoom = (room: RoomDetail) => {
+      setEditingRoomId(room.id);
+      setTempRoomData({ ...room });
+      setIsCreatingRoom(false);
+  };
+
+  const handleAddRoom = () => {
+      setTempRoomData({ id: '', description: '', media: [] });
+      setEditingRoomId('new');
+      setIsCreatingRoom(true);
+  };
+
+  const handleCancelEditRoom = () => {
+      setEditingRoomId(null);
+      setTempRoomData(null);
+      setIsCreatingRoom(false);
+  };
+
+  const handleSaveRoom = async () => {
+      if (!tempRoomData || !tempRoomData.id) return;
+      await mockService.updateRoomDetails(tempRoomData);
+      setEditingRoomId(null);
+      setTempRoomData(null);
+      setIsCreatingRoom(false);
+      refreshData();
+  };
+
+  const handleDeleteRoom = async (id: string) => {
+      if (window.confirm("¿Seguro que quieres eliminar esta habitación? Se borrarán sus datos de disponibilidad.")) {
+          await mockService.deleteRoomDetail(id);
+          setEditingRoomId(null);
+          refreshData();
+      }
+  };
+
+  const handleRoomImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files && e.target.files[0] && tempRoomData) {
+          setIsUploading(true);
+          try {
+              const url = await mockService.uploadFile(e.target.files[0]);
+              const newMedia = [...(tempRoomData.media || [])];
+              
+              // Replace the first image or add if empty
+              if (newMedia.length > 0 && newMedia[0].type === MediaType.PHOTO) {
+                  newMedia[0] = { ...newMedia[0], url: url };
+              } else {
+                  newMedia.unshift({ type: MediaType.PHOTO, url: url });
+              }
+              
+              setTempRoomData({ ...tempRoomData, media: newMedia });
+          } catch (error) {
+              console.error("Error uploading room image", error);
+          } finally {
+              setIsUploading(false);
+          }
+      }
+  };
+
+  const handleToggleRequestRoom = (roomId: string) => {
+      setRequestForm(prev => {
+          const rooms = prev.selectedRooms.includes(roomId)
+              ? prev.selectedRooms.filter(r => r !== roomId)
+              : [...prev.selectedRooms, roomId];
+          return { ...prev, selectedRooms: rooms };
+      });
+  };
+
+  const handleSubmitRequest = async () => {
+      if (!requestForm.startDate || !requestForm.endDate || requestForm.selectedRooms.length === 0) {
+          alert("Por favor selecciona fechas y al menos una habitación.");
+          return;
+      }
+
+      await mockService.addBooking({
+          id: Date.now().toString(),
+          userId: user.id,
+          userName: user.name,
+          rooms: requestForm.selectedRooms,
+          startDate: requestForm.startDate,
+          endDate: requestForm.endDate,
+          status: BookingStatus.PENDING,
+          createdAt: new Date().toISOString()
+      });
+
+      setIsRequesting(false);
+      setRequestForm({ startDate: '', endDate: '', selectedRooms: [] });
+      refreshData();
+      alert("Solicitud enviada correctamente. Queda pendiente de aprobación.");
+  };
+
+  const getRoomStatusForDay = (date: Date, roomId: string) => {
     return bookings.find(b => {
       try {
           if (!b.startDate || !b.endDate) return false;
-          // Ensure b.rooms exists and is an array
-          const hasRoom = Array.isArray(b.rooms) && b.rooms.includes(room);
+          const hasRoom = Array.isArray(b.rooms) && b.rooms.includes(roomId);
           return hasRoom && 
                  isWithinInterval(date, { start: parseISO(b.startDate), end: parseISO(b.endDate) }) &&
                  (b.status === BookingStatus.CONFIRMED || b.status === BookingStatus.BLOCKED);
@@ -53,7 +173,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   });
 
   return (
-    <div className="p-6 space-y-8">
+    <div className="p-6 space-y-8 relative">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center">
         <div>
            <h2 className="text-4xl font-serif font-bold text-zinc-900">Estancias</h2>
@@ -65,8 +185,39 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
         </div>
       </div>
 
+      {/* Info Block */}
+      <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-zinc-100 relative group">
+          <div className="flex justify-between items-start mb-4">
+              <h3 className="font-serif font-bold text-xl text-zinc-800">Información General</h3>
+              {isAdmin && !isEditingInfo && (
+                  <button onClick={() => { setEditedInfoText(infoText); setIsEditingInfo(true); }} className="text-zinc-400 hover:text-zinc-800">
+                      <Edit3 className="w-5 h-5"/>
+                  </button>
+              )}
+          </div>
+          
+          {isEditingInfo ? (
+              <div className="space-y-4">
+                  <textarea 
+                      className="w-full p-4 border border-zinc-200 rounded-xl bg-zinc-50 focus:outline-none focus:ring-2 focus:ring-rose-200 min-h-[150px]"
+                      value={editedInfoText}
+                      onChange={e => setEditedInfoText(e.target.value)}
+                  />
+                  <div className="flex justify-end gap-2">
+                      <button onClick={() => setIsEditingInfo(false)} className="px-4 py-2 text-zinc-500 font-bold hover:bg-zinc-100 rounded-lg">Cancelar</button>
+                      <button onClick={handleSaveInfo} className="px-4 py-2 bg-zinc-900 text-white font-bold rounded-lg hover:bg-black">Guardar</button>
+                  </div>
+              </div>
+          ) : (
+              <div className="prose prose-zinc max-w-none text-zinc-600">
+                  {infoText ? <RichText text={infoText}/> : <em className="text-zinc-400">Sin información adicional.</em>}
+              </div>
+          )}
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
          <div className="lg:col-span-2 space-y-6">
+            {/* Calendar Table - Uses Dynamic Room List */}
             <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-zinc-100 overflow-hidden">
                <div className="flex justify-between items-center mb-6">
                  <h3 className="font-bold text-xl font-serif capitalize">{format(currentDate, 'MMMM yyyy', { locale: es })}</h3>
@@ -85,11 +236,11 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                      </tr>
                    </thead>
                    <tbody>
-                      {Object.values(RoomType).map(room => (
-                        <tr key={room} className="border-t border-zinc-50">
-                          <td className="p-3 font-bold text-sm text-zinc-700">{room}</td>
+                      {roomDetails.map(room => (
+                        <tr key={room.id} className="border-t border-zinc-50">
+                          <td className="p-3 font-bold text-sm text-zinc-700">{room.id}</td>
                           {daysInMonth.filter((_,i) => i % 2 === 0).map(day => {
-                             const booking = getRoomStatusForDay(day, room);
+                             const booking = getRoomStatusForDay(day, room.id);
                              return (
                                <td key={day.toISOString()} className="p-1">
                                   <div className={`w-full h-8 rounded-md flex items-center justify-center text-[10px] 
@@ -103,24 +254,151 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                           })}
                         </tr>
                       ))}
+                      {roomDetails.length === 0 && (
+                          <tr><td colSpan={20} className="p-4 text-center text-zinc-400 italic text-sm">No hay habitaciones configuradas.</td></tr>
+                      )}
                    </tbody>
                  </table>
                </div>
             </div>
 
+            {/* Room Details Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                {roomDetails.map(room => (
-                 <div key={room.id} className="bg-white p-5 rounded-2xl border border-zinc-100 shadow-sm flex flex-col">
-                    {room.media && room.media.length > 0 && (
-                      <img src={room.media[0].url} alt={room.id} className="w-full h-40 object-cover rounded-xl mb-4 bg-zinc-100"/>
+                 <div key={room.id} className="bg-white p-5 rounded-2xl border border-zinc-100 shadow-sm flex flex-col relative group">
+                    {/* Admin Edit Button */}
+                    {isAdmin && editingRoomId !== room.id && (
+                        <button 
+                            onClick={() => handleEditRoom(room)}
+                            className="absolute top-4 right-4 bg-white/80 backdrop-blur p-2 rounded-full text-zinc-400 hover:text-zinc-900 shadow-sm z-10 transition-colors opacity-0 group-hover:opacity-100"
+                        >
+                            <Edit3 size={16}/>
+                        </button>
                     )}
-                    <h4 className="font-bold text-lg text-zinc-800 mb-2">{room.id}</h4>
-                    <p className="text-sm text-zinc-500 mb-4 flex-1">{room.description}</p>
-                    <div className="flex items-center text-xs text-zinc-400 font-bold uppercase tracking-wider">
-                       <Info className="w-4 h-4 mr-2"/> Detalles
-                    </div>
+
+                    {editingRoomId === room.id && tempRoomData ? (
+                        // Edit Mode
+                        <div className="flex flex-col h-full gap-3">
+                            <div className="relative h-40 w-full bg-zinc-100 rounded-xl overflow-hidden group/img">
+                                {tempRoomData.media && tempRoomData.media.length > 0 ? (
+                                    <img src={tempRoomData.media[0].url} className="w-full h-full object-cover opacity-50"/>
+                                ) : (
+                                    <div className="w-full h-full flex items-center justify-center text-zinc-300"><ImageIcon size={32}/></div>
+                                )}
+                                <label className="absolute inset-0 flex items-center justify-center cursor-pointer hover:bg-black/10 transition-colors">
+                                    <div className="bg-white/90 p-2 rounded-full shadow-sm text-zinc-700 flex items-center text-xs font-bold">
+                                        {isUploading ? <Loader2 size={14} className="animate-spin mr-2"/> : <Upload size={14} className="mr-2"/>}
+                                        Cambiar Imagen
+                                    </div>
+                                    <input type="file" className="hidden" accept="image/*" onChange={handleRoomImageUpload}/>
+                                </label>
+                            </div>
+                            
+                            {/* Room Name Input (ID) */}
+                            <input 
+                                value={tempRoomData.id}
+                                disabled={!isCreatingRoom} // Only editable on create, usually ID is fixed after creation but let's assume simple string ID for now
+                                onChange={(e) => setTempRoomData({ ...tempRoomData, id: e.target.value })}
+                                className={`font-bold text-lg text-zinc-800 bg-transparent border-b ${isCreatingRoom ? 'border-zinc-300' : 'border-transparent'} focus:outline-none focus:border-rose-500`}
+                                placeholder="Nombre de la habitación"
+                            />
+                            
+                            <textarea 
+                                value={tempRoomData.description}
+                                onChange={(e) => setTempRoomData({ ...tempRoomData, description: e.target.value })}
+                                className="w-full flex-1 p-3 bg-zinc-50 border border-zinc-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-rose-200 resize-none"
+                                placeholder="Descripción de la habitación..."
+                            />
+                            
+                            <div className="flex gap-2 justify-between mt-2">
+                                {!isCreatingRoom && (
+                                    <button onClick={() => handleDeleteRoom(room.id)} className="p-2 text-red-400 hover:bg-red-50 rounded-lg">
+                                        <Trash2 size={16}/>
+                                    </button>
+                                )}
+                                <div className="flex gap-2 ml-auto">
+                                    <button onClick={handleCancelEditRoom} className="px-3 py-2 text-zinc-500 font-bold hover:bg-zinc-50 rounded-lg text-xs">Cancelar</button>
+                                    <button onClick={handleSaveRoom} className="px-4 py-2 bg-zinc-900 text-white font-bold rounded-lg hover:bg-black text-xs flex items-center">
+                                        <Save size={14} className="mr-1"/> Guardar
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    ) : (
+                        // Display Mode
+                        <>
+                            {room.media && room.media.length > 0 && (
+                            <img src={room.media[0].url} alt={room.id} className="w-full h-40 object-cover rounded-xl mb-4 bg-zinc-100"/>
+                            )}
+                            <h4 className="font-bold text-lg text-zinc-800 mb-2">{room.id}</h4>
+                            <p className="text-sm text-zinc-500 mb-4 flex-1">{room.description}</p>
+                            <div className="flex items-center text-xs text-zinc-400 font-bold uppercase tracking-wider">
+                            <Info className="w-4 h-4 mr-2"/> Detalles
+                            </div>
+                        </>
+                    )}
                  </div>
                ))}
+
+               {/* New Room Card (Admin Only) */}
+               {isAdmin && !editingRoomId && (
+                   <button 
+                     onClick={handleAddRoom}
+                     className="min-h-[300px] border-2 border-dashed border-zinc-200 rounded-2xl flex flex-col items-center justify-center text-zinc-400 hover:text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 transition-all gap-4 group"
+                   >
+                       <div className="p-4 bg-zinc-100 rounded-full group-hover:bg-zinc-200 transition-colors">
+                           <Plus className="w-8 h-8"/>
+                       </div>
+                       <span className="font-bold text-sm">Añadir Estancia</span>
+                   </button>
+               )}
+
+               {/* Creating Room Card */}
+               {isCreatingRoom && editingRoomId === 'new' && tempRoomData && (
+                   <div className="bg-white p-5 rounded-2xl border-2 border-rose-100 shadow-xl flex flex-col">
+                       <div className="flex flex-col h-full gap-3">
+                            <div className="relative h-40 w-full bg-zinc-100 rounded-xl overflow-hidden group/img border-2 border-dashed border-zinc-200 flex items-center justify-center">
+                                {tempRoomData.media && tempRoomData.media.length > 0 ? (
+                                    <img src={tempRoomData.media[0].url} className="w-full h-full object-cover"/>
+                                ) : (
+                                    <div className="text-zinc-300 flex flex-col items-center">
+                                        <ImageIcon size={32}/>
+                                        <span className="text-[10px] mt-2 font-bold">Sin imagen</span>
+                                    </div>
+                                )}
+                                <label className="absolute inset-0 flex items-center justify-center cursor-pointer hover:bg-black/5 transition-colors">
+                                    <div className="bg-white/90 p-2 rounded-full shadow-sm text-zinc-700 flex items-center text-xs font-bold">
+                                        {isUploading ? <Loader2 size={14} className="animate-spin mr-2"/> : <Upload size={14} className="mr-2"/>}
+                                        Subir Foto
+                                    </div>
+                                    <input type="file" className="hidden" accept="image/*" onChange={handleRoomImageUpload}/>
+                                </label>
+                            </div>
+                            
+                            <input 
+                                value={tempRoomData.id}
+                                onChange={(e) => setTempRoomData({ ...tempRoomData, id: e.target.value })}
+                                className="font-bold text-lg text-zinc-800 bg-zinc-50 border-b border-rose-200 focus:outline-none focus:border-rose-500 p-2 rounded-t-lg"
+                                placeholder="Nombre (Ej. Biblioteca)"
+                                autoFocus
+                            />
+                            
+                            <textarea 
+                                value={tempRoomData.description}
+                                onChange={(e) => setTempRoomData({ ...tempRoomData, description: e.target.value })}
+                                className="w-full flex-1 p-3 bg-zinc-50 border border-zinc-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-rose-200 resize-none"
+                                placeholder="Descripción de la nueva habitación..."
+                            />
+                            
+                            <div className="flex gap-2 justify-end mt-2">
+                                <button onClick={handleCancelEditRoom} className="px-3 py-2 text-zinc-500 font-bold hover:bg-zinc-50 rounded-lg text-xs">Cancelar</button>
+                                <button onClick={handleSaveRoom} className="px-4 py-2 bg-zinc-900 text-white font-bold rounded-lg hover:bg-black text-xs flex items-center">
+                                    <Save size={14} className="mr-1"/> Crear
+                                </button>
+                            </div>
+                        </div>
+                   </div>
+               )}
             </div>
          </div>
 
@@ -146,12 +424,83 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                <div className="absolute top-0 right-0 w-32 h-32 bg-orange-500/20 rounded-full blur-2xl"></div>
                <h3 className="text-xl font-serif font-bold mb-2 relative z-10">Solicitar Reserva</h3>
                <p className="text-zinc-400 text-sm mb-6 relative z-10">Planifica tu próxima visita a la casa familiar.</p>
-               <button className="w-full py-3 bg-white text-zinc-900 rounded-xl font-bold hover:bg-zinc-200 transition-colors flex justify-center items-center relative z-10">
+               <button 
+                 onClick={() => setIsRequesting(true)}
+                 className="w-full py-3 bg-white text-zinc-900 rounded-xl font-bold hover:bg-zinc-200 transition-colors flex justify-center items-center relative z-10"
+               >
                  <Plus className="w-4 h-4 mr-2"/> Nueva Solicitud
                </button>
             </div>
          </div>
       </div>
+
+      {/* Booking Request Modal */}
+      {isRequesting && (
+          <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white w-full max-w-lg rounded-[2.5rem] p-8 shadow-2xl animate-[fadeIn_0.3s_ease-out]">
+                  <div className="flex justify-between items-center mb-6">
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">Solicitud de Reserva</h3>
+                      <button onClick={() => setIsRequesting(false)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X size={20}/></button>
+                  </div>
+
+                  <div className="space-y-6">
+                      <div className="grid grid-cols-2 gap-4">
+                          <div>
+                              <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Entrada</label>
+                              <div className="relative">
+                                  <input 
+                                    type="date" 
+                                    className="w-full p-4 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none font-bold text-stone-800"
+                                    value={requestForm.startDate}
+                                    onChange={e => setRequestForm({...requestForm, startDate: e.target.value})}
+                                  />
+                                  <CalendarIcon className="absolute right-4 top-4 text-stone-400 w-5 h-5 pointer-events-none"/>
+                              </div>
+                          </div>
+                          <div>
+                              <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Salida</label>
+                              <div className="relative">
+                                  <input 
+                                    type="date" 
+                                    className="w-full p-4 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none font-bold text-stone-800"
+                                    value={requestForm.endDate}
+                                    onChange={e => setRequestForm({...requestForm, endDate: e.target.value})}
+                                  />
+                                  <CalendarIcon className="absolute right-4 top-4 text-stone-400 w-5 h-5 pointer-events-none"/>
+                              </div>
+                          </div>
+                      </div>
+
+                      <div>
+                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-3">Selecciona Habitaciones</label>
+                          <div className="grid grid-cols-2 gap-3 max-h-48 overflow-y-auto">
+                              {roomDetails.map(room => (
+                                  <div 
+                                    key={room.id}
+                                    onClick={() => handleToggleRequestRoom(room.id)}
+                                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                                        requestForm.selectedRooms.includes(room.id) 
+                                        ? 'bg-zinc-900 border-zinc-900 text-white shadow-md' 
+                                        : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
+                                    }`}
+                                  >
+                                      <span className="font-bold text-sm">{room.id}</span>
+                                      {requestForm.selectedRooms.includes(room.id) && <Check size={16} className="text-emerald-400"/>}
+                                  </div>
+                              ))}
+                          </div>
+                      </div>
+
+                      <div className="pt-4 flex gap-3">
+                          <button onClick={() => setIsRequesting(false)} className="flex-1 py-4 text-stone-500 font-bold hover:text-stone-800">Cancelar</button>
+                          <button onClick={handleSubmitRequest} className="flex-1 py-4 bg-rose-600 text-white rounded-2xl font-bold shadow-lg hover:bg-rose-700 transition-colors">
+                              Enviar Solicitud
+                          </button>
+                      </div>
+                  </div>
+              </div>
+          </div>
+      )}
     </div>
   );
 };

@@ -12,6 +12,13 @@ export enum UserStatus {
   PENDING = 'Pendiente'
 }
 
+export interface GlobalSettings {
+  backgroundColor?: string;
+  backgroundImage?: string;
+  uploadedBackgrounds?: string[]; // History of uploaded backgrounds
+}
+
+// Kept for backward compatibility references, but logic will use strings
 export enum RoomType {
   PLAZA = 'Plaza',
   IGLESIA = 'Iglesia',
@@ -24,7 +31,7 @@ export interface RoomMedia {
 }
 
 export interface RoomDetail {
-  id: RoomType;
+  id: string; // Changed from RoomType to string to allow dynamic rooms
   description: string;
   media: RoomMedia[];
 }
@@ -48,11 +55,19 @@ export interface User {
   emailVerified?: boolean; // New field for admin override
 }
 
+export interface VisitLog {
+  id: string;
+  userId: string;
+  userName: string;
+  role: UserRole;
+  timestamp: string;
+}
+
 export interface Booking {
   id: string;
   userId: string;
   userName: string;
-  rooms: RoomType[]; 
+  rooms: string[]; // Changed from RoomType[] to string[]
   startDate: string; 
   endDate: string;
   status: BookingStatus;
@@ -113,6 +128,7 @@ export interface MediaItem {
   folderId?: string; 
   uploaderId: string;
   taggedMemberIds?: string[]; 
+  tags?: string[];
   createdAt: string;
 }
 
@@ -184,6 +200,7 @@ export interface Question {
 }
 
 export interface QuizResult {
+  id?: string;
   userId: string;
   userName: string;
   score: number;

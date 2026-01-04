@@ -1,7 +1,8 @@
+
 import React, { useState, useEffect } from 'react';
 import { User, UserRole, Announcement } from '../types';
 import { mockService } from '../services/mockService';
-import { Edit2, Save, Calendar as CalIcon, MapPin, Trash2, Plus, Image as ImageIcon, Gamepad2, Search } from 'lucide-react';
+import { Edit2, Save, Calendar as CalIcon, MapPin, Trash2, Plus, Image as ImageIcon, Gamepad2, Search, Users, Mic2, BookOpen, Landmark, HeartHandshake } from 'lucide-react';
 import { RichText } from '../components/RichText';
 
 interface HomeProps {
@@ -31,7 +32,6 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
   };
 
   const isAdmin = user.role === UserRole.ADMIN;
-  const isFamily = user.role === UserRole.FAMILIA || user.role === UserRole.ADMIN;
 
   // Filter for GENERAL announcements + Search
   const filteredAnnouncements = announcements.filter(a => {
@@ -75,6 +75,62 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
     setNewMessage('');
   };
 
+  // --- Tile Configuration ---
+  const tiles = [
+      { 
+          id: 'estancias', icon: CalIcon, label: 'Reservar', sub: 'Estancias', 
+          bg: 'bg-rose-50', text: 'text-rose-700', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA, UserRole.VISITANTE, UserRole.COLABORADOR] 
+      },
+      { 
+          id: 'losvelez', icon: MapPin, label: 'Los Vélez', sub: 'Entorno', 
+          bg: 'bg-orange-50', text: 'text-orange-700', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA, UserRole.VISITANTE, UserRole.COLABORADOR] 
+      },
+      { 
+          id: 'fundacion', icon: Landmark, label: 'Fundación', sub: 'Legado', 
+          bg: 'bg-stone-100', text: 'text-stone-600', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA, UserRole.VISITANTE, UserRole.COLABORADOR] 
+      },
+      { 
+          id: 'album', icon: ImageIcon, label: 'Álbum', sub: 'Fotos', 
+          bg: 'bg-blue-50', text: 'text-blue-700', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA] 
+      },
+      { 
+          id: 'genealogy', icon: Users, label: 'Árbol', sub: 'Genealogía', 
+          bg: 'bg-emerald-50', text: 'text-emerald-700', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA] 
+      },
+      { 
+          id: 'memories', icon: BookOpen, label: 'Memorias', sub: 'Historias', 
+          bg: 'bg-amber-50', text: 'text-amber-700', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA] 
+      },
+      { 
+          id: 'games', icon: Gamepad2, label: 'Reto', sub: 'Trivia', 
+          bg: 'bg-purple-50', text: 'text-purple-700', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA] 
+      },
+      { 
+          id: 'gabinete', icon: Mic2, label: 'Gabinete AI', sub: 'Asistente', 
+          bg: 'bg-pink-50', text: 'text-pink-700', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA] 
+      },
+      { 
+          id: 'familia', icon: HeartHandshake, label: 'Comunidad', sub: 'Directorio', 
+          bg: 'bg-cyan-50', text: 'text-cyan-700', 
+          allowedRoles: [UserRole.ADMIN, UserRole.FAMILIA] 
+      },
+      { 
+          id: 'admin', icon: Edit2, label: 'Gestión', sub: 'Admin', 
+          bg: 'bg-stone-800', text: 'text-white', 
+          allowedRoles: [UserRole.ADMIN] 
+      }
+  ];
+
+  const visibleTiles = tiles.filter(tile => tile.allowedRoles.includes(user.role));
+
   return (
     <div className="space-y-10 p-6">
       {/* Hero */}
@@ -94,16 +150,10 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
 
       {/* Quick Access */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {[
-          { icon: CalIcon, label: 'Reservar', sub: 'Estancias', page: 'estancias', bg: 'bg-rose-50', text: 'text-rose-700' },
-          { icon: MapPin, label: 'Los Vélez', sub: 'Entorno', page: 'losvelez', bg: 'bg-orange-50', text: 'text-orange-700' },
-          { icon: ImageIcon, label: 'Álbum', sub: 'Fotos', page: 'album', bg: 'bg-stone-100', text: 'text-stone-600' },
-          ...(isFamily ? [{ icon: Gamepad2, label: 'Reto Familiar', sub: 'Trivia', page: 'games', bg: 'bg-emerald-50', text: 'text-emerald-700' }] : []),
-          ...(isAdmin ? [{ icon: Edit2, label: 'Gestión', sub: 'Admin', page: 'admin', bg: 'bg-stone-800', text: 'text-white' }] : [])
-        ].map((item, idx) => (
+        {visibleTiles.map((item) => (
           <button 
-            key={idx}
-            onClick={() => onNavigate(item.page)} 
+            key={item.id}
+            onClick={() => onNavigate(item.id)} 
             className="bg-white p-8 rounded-[2rem] shadow-sm border border-stone-100 hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group text-left"
           >
             <div className={`w-16 h-16 ${item.bg} rounded-full flex items-center justify-center ${item.text} mb-6`}>
