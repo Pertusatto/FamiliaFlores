@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { User, Booking, Announcement, RoomDetail, BookingStatus, UserRole, MediaType } from '../types';
 import { mockService } from '../services/mockService';
-import { Info, Plus, Edit3, Save, X, Image as ImageIcon, Upload, Loader2, Trash2, Home, Check, Calendar as CalendarIcon } from 'lucide-react';
+import { Info, Plus, Edit3, Save, X, Image as ImageIcon, Upload, Loader2, Trash2, Home, Check, Calendar as CalendarIcon, Ban, UserCheck, AlertCircle, Shield } from 'lucide-react';
 import { parseISO, isWithinInterval, format, addDays, startOfMonth, endOfMonth, eachDayOfInterval } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { RichText } from '../components/RichText';
@@ -15,6 +15,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [roomDetails, setRoomDetails] = useState<RoomDetail[]>([]);
+  const [allUsers, setAllUsers] = useState<User[]>([]);
   const [currentDate, setCurrentDate] = useState(new Date());
   
   // General Info Block State
@@ -28,12 +29,24 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
 
-  // Booking Request State
+  // Booking Request State (Standard User)
   const [isRequesting, setIsRequesting] = useState(false);
   const [requestForm, setRequestForm] = useState({
       startDate: '',
       endDate: '',
       selectedRooms: [] as string[]
+  });
+
+  // Admin Booking Management State
+  const [isAdminModalOpen, setAdminModalOpen] = useState(false);
+  const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
+  const [adminForm, setAdminForm] = useState({
+      userId: '',
+      userName: '', // For display or manual entry if blocked
+      startDate: '',
+      endDate: '',
+      selectedRooms: [] as string[],
+      status: BookingStatus.CONFIRMED
   });
 
   const isAdmin = user.role === UserRole.ADMIN;
@@ -52,6 +65,11 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
           setAnnouncements(a || []);
           setRoomDetails(r || []);
           setInfoText(i || '');
+          
+          if (isAdmin) {
+              const u = await mockService.getUsers();
+              setAllUsers(u);
+          }
       } catch (err) {
           console.error("Error loading Estancias data:", err);
       }
@@ -63,6 +81,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       setIsEditingInfo(false);
   };
 
+  // --- Room Management ---
   const handleEditRoom = (room: RoomDetail) => {
       setEditingRoomId(room.id);
       setTempRoomData({ ...room });
@@ -121,6 +140,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       }
   };
 
+  // --- User Booking Request ---
   const handleToggleRequestRoom = (roomId: string) => {
       setRequestForm(prev => {
           const rooms = prev.selectedRooms.includes(roomId)
@@ -153,6 +173,97 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       alert("Solicitud enviada correctamente. Queda pendiente de aprobación.");
   };
 
+  // --- Admin Booking Management ---
+  const handleApproveBooking = async (id: string) => {
+      await mockService.updateBookingStatus(id, BookingStatus.CONFIRMED);
+      refreshData();
+  };
+
+  const handleRejectBooking = async (id: string) => {
+      if(window.confirm('¿Rechazar esta solicitud?')) {
+          await mockService.updateBookingStatus(id, BookingStatus.REJECTED);
+          refreshData();
+      }
+  };
+
+  const handleDeleteBooking = async (id: string) => {
+      if(window.confirm('¿Eliminar esta reserva permanentemente?')) {
+          await mockService.deleteBooking(id);
+          refreshData();
+      }
+  };
+
+  const openAdminModal = (booking?: Booking) => {
+      if (booking) {
+          setEditingBookingId(booking.id);
+          setAdminForm({
+              userId: booking.userId,
+              userName: booking.userName,
+              startDate: booking.startDate.split('T')[0], // ensure format YYYY-MM-DD
+              endDate: booking.endDate.split('T')[0],
+              selectedRooms: booking.rooms,
+              status: booking.status
+          });
+      } else {
+          setEditingBookingId(null);
+          // Default to current user (Admin) for blocks
+          setAdminForm({
+              userId: user.id,
+              userName: user.name,
+              startDate: '',
+              endDate: '',
+              selectedRooms: [],
+              status: BookingStatus.BLOCKED // Default to Block for new admin actions
+          });
+      }
+      setAdminModalOpen(true);
+  };
+
+  const handleAdminFormRoomToggle = (roomId: string) => {
+      setAdminForm(prev => {
+          const rooms = prev.selectedRooms.includes(roomId)
+              ? prev.selectedRooms.filter(r => r !== roomId)
+              : [...prev.selectedRooms, roomId];
+          return { ...prev, selectedRooms: rooms };
+      });
+  };
+
+  const handleAdminSave = async () => {
+      if (!adminForm.startDate || !adminForm.endDate || adminForm.selectedRooms.length === 0) {
+          alert("Faltan datos obligatorios.");
+          return;
+      }
+
+      // Logic to resolve Name if selected from list
+      let finalName = adminForm.userName;
+      if (adminForm.status !== BookingStatus.BLOCKED && adminForm.userId) {
+          const selectedUser = allUsers.find(u => u.id === adminForm.userId);
+          if (selectedUser) finalName = selectedUser.name;
+      } else if (adminForm.status === BookingStatus.BLOCKED && !adminForm.userName) {
+          finalName = "Bloqueado / Mantenimiento";
+      }
+
+      const bookingData: Booking = {
+          id: editingBookingId || Date.now().toString(),
+          userId: adminForm.userId || 'system',
+          userName: finalName,
+          rooms: adminForm.selectedRooms,
+          startDate: adminForm.startDate,
+          endDate: adminForm.endDate,
+          status: adminForm.status,
+          createdAt: new Date().toISOString() // In edit, strictly we might keep original, but simplicity here
+      };
+
+      if (editingBookingId) {
+          await mockService.updateBooking(bookingData);
+      } else {
+          await mockService.addBooking(bookingData);
+      }
+
+      setAdminModalOpen(false);
+      refreshData();
+  };
+
   const getRoomStatusForDay = (date: Date, roomId: string) => {
     return bookings.find(b => {
       try {
@@ -172,6 +283,8 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
     end: endOfMonth(currentDate)
   });
 
+  const pendingBookings = bookings.filter(b => b.status === BookingStatus.PENDING);
+
   return (
     <div className="p-6 space-y-8 relative">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center">
@@ -184,6 +297,36 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
            <button onClick={() => setCurrentDate(addDays(currentDate, 30))} className="px-4 py-2 bg-white border border-zinc-200 rounded-lg text-sm font-bold">Mes Siguiente</button>
         </div>
       </div>
+
+      {/* Admin Pending Requests Panel */}
+      {isAdmin && pendingBookings.length > 0 && (
+          <div className="bg-amber-50 p-6 rounded-[2rem] border border-amber-100 shadow-sm animate-in fade-in slide-in-from-top-4">
+              <h3 className="font-serif font-bold text-amber-800 mb-4 flex items-center">
+                  <AlertCircle className="w-5 h-5 mr-2"/> Solicitudes Pendientes ({pendingBookings.length})
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {pendingBookings.map(booking => (
+                      <div key={booking.id} className="bg-white p-4 rounded-xl shadow-sm border border-amber-100">
+                          <div className="flex justify-between items-start mb-2">
+                              <span className="font-bold text-zinc-800">{booking.userName}</span>
+                              <span className="text-[10px] bg-amber-100 text-amber-700 px-2 py-1 rounded-full font-bold">Pendiente</span>
+                          </div>
+                          <p className="text-xs text-zinc-500 mb-1">
+                              {new Date(booking.startDate).toLocaleDateString()} - {new Date(booking.endDate).toLocaleDateString()}
+                          </p>
+                          <p className="text-xs text-zinc-400 mb-3 italic">
+                              {booking.rooms.join(', ')}
+                          </p>
+                          <div className="flex gap-2 justify-end border-t border-zinc-50 pt-3">
+                              <button onClick={() => handleRejectBooking(booking.id)} className="p-2 text-red-400 hover:bg-red-50 rounded-full" title="Rechazar"><X size={16}/></button>
+                              <button onClick={() => openAdminModal(booking)} className="p-2 text-zinc-400 hover:bg-zinc-50 rounded-full" title="Editar"><Edit3 size={16}/></button>
+                              <button onClick={() => handleApproveBooking(booking.id)} className="p-2 bg-emerald-100 text-emerald-600 hover:bg-emerald-200 rounded-full" title="Aprobar"><Check size={16}/></button>
+                          </div>
+                      </div>
+                  ))}
+              </div>
+          </div>
+      )}
 
       {/* Info Block */}
       <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-zinc-100 relative group">
@@ -241,13 +384,34 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                           <td className="p-3 font-bold text-sm text-zinc-700">{room.id}</td>
                           {daysInMonth.filter((_,i) => i % 2 === 0).map(day => {
                              const booking = getRoomStatusForDay(day, room.id);
+                             let cellClass = 'bg-zinc-50';
+                             let cellText = '';
+                             let cellTitle = 'Libre';
+
+                             if (booking) {
+                                 if (booking.status === BookingStatus.BLOCKED) {
+                                     cellClass = 'bg-zinc-200 text-zinc-500';
+                                     cellText = 'X';
+                                     cellTitle = `Bloqueado: ${booking.userName}`;
+                                 } else if (booking.userId === user.id) {
+                                     cellClass = 'bg-emerald-100 text-emerald-700 font-bold';
+                                     cellText = 'Tú';
+                                     cellTitle = 'Tu reserva';
+                                 } else {
+                                     cellClass = 'bg-rose-100 text-rose-700';
+                                     cellText = 'Ocp';
+                                     cellTitle = `Ocupado por ${booking.userName}`;
+                                 }
+                             }
+
                              return (
                                <td key={day.toISOString()} className="p-1">
-                                  <div className={`w-full h-8 rounded-md flex items-center justify-center text-[10px] 
-                                    ${booking ? (booking.userId === user.id ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700') : 'bg-zinc-50'}`}
-                                    title={booking ? `Ocupado por ${booking.userName}` : 'Libre'}
+                                  <div 
+                                    className={`w-full h-8 rounded-md flex items-center justify-center text-[10px] cursor-pointer ${cellClass}`}
+                                    title={cellTitle}
+                                    onClick={() => isAdmin && booking ? openAdminModal(booking) : null}
                                   >
-                                     {booking && (booking.userId === user.id ? 'Tú' : 'Ocp')}
+                                     {cellText}
                                   </div>
                                </td>
                              );
@@ -431,10 +595,22 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                  <Plus className="w-4 h-4 mr-2"/> Nueva Solicitud
                </button>
             </div>
+
+            {isAdmin && (
+                <div className="bg-white border-2 border-dashed border-zinc-300 p-6 rounded-[2rem] text-center">
+                    <h4 className="font-bold text-zinc-400 uppercase tracking-widest text-xs mb-4">Administración</h4>
+                    <button 
+                        onClick={() => openAdminModal()}
+                        className="w-full py-3 bg-zinc-100 text-zinc-600 hover:bg-zinc-200 hover:text-zinc-900 rounded-xl font-bold transition-colors flex items-center justify-center text-sm"
+                    >
+                        <Shield className="w-4 h-4 mr-2"/> Gestión Manual / Bloqueo
+                    </button>
+                </div>
+            )}
          </div>
       </div>
 
-      {/* Booking Request Modal */}
+      {/* Booking Request Modal (User) */}
       {isRequesting && (
           <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="bg-white w-full max-w-lg rounded-[2.5rem] p-8 shadow-2xl animate-[fadeIn_0.3s_ease-out]">
@@ -495,6 +671,119 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                           <button onClick={() => setIsRequesting(false)} className="flex-1 py-4 text-stone-500 font-bold hover:text-stone-800">Cancelar</button>
                           <button onClick={handleSubmitRequest} className="flex-1 py-4 bg-rose-600 text-white rounded-2xl font-bold shadow-lg hover:bg-rose-700 transition-colors">
                               Enviar Solicitud
+                          </button>
+                      </div>
+                  </div>
+              </div>
+          </div>
+      )}
+
+      {/* Admin Booking Modal */}
+      {isAdmin && isAdminModalOpen && (
+          <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white w-full max-w-lg rounded-[2.5rem] p-8 shadow-2xl animate-[fadeIn_0.3s_ease-out]">
+                  <div className="flex justify-between items-center mb-6">
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">{editingBookingId ? 'Editar Reserva' : 'Nueva Reserva Admin'}</h3>
+                      <button onClick={() => setAdminModalOpen(false)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X size={20}/></button>
+                  </div>
+
+                  <div className="space-y-6">
+                      {/* Admin Fields */}
+                      <div>
+                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Tipo / Estado</label>
+                          <div className="flex bg-stone-100 p-1 rounded-xl">
+                              <button 
+                                onClick={() => setAdminForm({...adminForm, status: BookingStatus.CONFIRMED})}
+                                className={`flex-1 py-2 rounded-lg text-xs font-bold transition-colors ${adminForm.status === BookingStatus.CONFIRMED ? 'bg-white shadow text-zinc-900' : 'text-zinc-500'}`}
+                              >
+                                  Reserva
+                              </button>
+                              <button 
+                                onClick={() => setAdminForm({...adminForm, status: BookingStatus.BLOCKED})}
+                                className={`flex-1 py-2 rounded-lg text-xs font-bold transition-colors ${adminForm.status === BookingStatus.BLOCKED ? 'bg-white shadow text-red-600' : 'text-zinc-500'}`}
+                              >
+                                  Bloqueo
+                              </button>
+                          </div>
+                      </div>
+
+                      {adminForm.status !== BookingStatus.BLOCKED ? (
+                          <div>
+                              <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Usuario</label>
+                              <select 
+                                  value={adminForm.userId} 
+                                  onChange={e => setAdminForm({...adminForm, userId: e.target.value})}
+                                  className="w-full p-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none text-stone-800"
+                              >
+                                  <option value="">Seleccionar Usuario...</option>
+                                  {allUsers.map(u => <option key={u.id} value={u.id}>{u.name} ({u.email})</option>)}
+                              </select>
+                          </div>
+                      ) : (
+                          <div>
+                              <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Motivo del Bloqueo</label>
+                              <input 
+                                value={adminForm.userName} // Reuse userName field for blocking reason
+                                onChange={e => setAdminForm({...adminForm, userName: e.target.value})}
+                                className="w-full p-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none text-stone-800"
+                                placeholder="Ej. Obras, Limpieza..."
+                              />
+                          </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-4">
+                          <div>
+                              <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Entrada</label>
+                              <input 
+                                type="date" 
+                                className="w-full p-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none font-bold text-stone-800"
+                                value={adminForm.startDate}
+                                onChange={e => setAdminForm({...adminForm, startDate: e.target.value})}
+                              />
+                          </div>
+                          <div>
+                              <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Salida</label>
+                              <input 
+                                type="date" 
+                                className="w-full p-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none font-bold text-stone-800"
+                                value={adminForm.endDate}
+                                onChange={e => setAdminForm({...adminForm, endDate: e.target.value})}
+                              />
+                          </div>
+                      </div>
+
+                      <div>
+                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-3">Habitaciones Afectadas</label>
+                          <div className="grid grid-cols-2 gap-3 max-h-48 overflow-y-auto">
+                              {roomDetails.map(room => (
+                                  <div 
+                                    key={room.id}
+                                    onClick={() => handleAdminFormRoomToggle(room.id)}
+                                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                                        adminForm.selectedRooms.includes(room.id) 
+                                        ? 'bg-zinc-900 border-zinc-900 text-white shadow-md' 
+                                        : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
+                                    }`}
+                                  >
+                                      <span className="font-bold text-sm">{room.id}</span>
+                                      {adminForm.selectedRooms.includes(room.id) && <Check size={16} className="text-emerald-400"/>}
+                                  </div>
+                              ))}
+                          </div>
+                      </div>
+
+                      <div className="pt-4 flex gap-3">
+                          {editingBookingId && (
+                              <button 
+                                onClick={() => { handleDeleteBooking(editingBookingId); setAdminModalOpen(false); }} 
+                                className="p-4 bg-red-50 text-red-500 rounded-2xl hover:bg-red-100"
+                              >
+                                  <Trash2 size={20}/>
+                              </button>
+                          )}
+                          <button onClick={() => setAdminModalOpen(false)} className="flex-1 py-4 text-stone-500 font-bold hover:text-stone-800">Cancelar</button>
+                          <button onClick={handleAdminSave} className="flex-1 py-4 bg-zinc-900 text-white rounded-2xl font-bold shadow-lg hover:bg-black transition-colors">
+                              {editingBookingId ? 'Guardar Cambios' : 'Crear'}
                           </button>
                       </div>
                   </div>

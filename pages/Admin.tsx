@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { mockService } from '../services/mockService';
 import { UserRole, UserStatus, User, ContactMessage, VisitLog, GlobalSettings } from '../types';
-import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye, MessageSquare, Edit2, Save, Wrench, Image as ImageIcon, Camera, BarChart3, CalendarDays, CalendarRange, Calendar, Palette } from 'lucide-react';
+import { Trash2, UserCheck, ShieldAlert, UserX, Plus, X, Search, Clock, Check, Users, Mail, Send, Eye, MessageSquare, Edit2, Save, Wrench, Image as ImageIcon, Camera, BarChart3, CalendarDays, CalendarRange, Calendar, Palette, Type } from 'lucide-react';
 
 export const Admin: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
@@ -37,6 +37,7 @@ export const Admin: React.FC = () => {
   // Settings State
   const [currentLogo, setCurrentLogo] = useState('');
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings>({});
+  const [editedDisclaimer, setEditedDisclaimer] = useState('');
 
   useEffect(() => {
     refreshData();
@@ -61,6 +62,7 @@ export const Admin: React.FC = () => {
         
         const settings = await mockService.getGlobalSettings();
         setGlobalSettings(settings);
+        setEditedDisclaimer(settings.footerDisclaimer || '');
     } catch (error) {
         console.error("Error refreshing admin data:", error);
     }
@@ -229,6 +231,12 @@ La Administración`;
   const handleBackgroundColorChange = async (color: string) => {
       await mockService.updateGlobalSettings({ ...globalSettings, backgroundColor: color, backgroundImage: undefined });
       refreshData();
+  };
+
+  const handleSaveDisclaimer = async () => {
+      await mockService.updateGlobalSettings({ ...globalSettings, footerDisclaimer: editedDisclaimer });
+      refreshData();
+      alert("Aviso legal actualizado.");
   };
 
   const filteredUsers = users.filter(u => 
@@ -458,98 +466,126 @@ La Administración`;
       )}
 
       {activeTab === 'SETTINGS' && (
-          <div className="bg-white rounded-[2.5rem] shadow-sm border border-stone-100 p-10">
-              <h3 className="text-2xl font-serif font-bold text-stone-900 mb-8">Configuración General</h3>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
-                  {/* Logo Settings */}
-                  <div className="bg-stone-50 p-8 rounded-3xl border border-stone-200 flex flex-col items-center text-center">
-                      <div className="w-40 h-40 bg-white rounded-full flex items-center justify-center shadow-lg mb-6 overflow-hidden border-4 border-white relative group">
-                          {currentLogo ? (
-                              <img src={currentLogo} className="w-full h-full object-cover" alt="Logo Actual"/>
-                          ) : (
-                              <div className="w-full h-full bg-stone-200 animate-pulse"></div>
-                          )}
-                      </div>
-                      <h4 className="font-bold text-stone-800 text-lg mb-2">Logo Principal</h4>
-                      <p className="text-stone-500 text-sm mb-6">Este logo se muestra en la pantalla de inicio, login y barra lateral.</p>
-                      
-                      <label className="bg-zinc-900 text-white px-6 py-3 rounded-xl font-bold text-sm cursor-pointer hover:bg-black transition-colors flex items-center shadow-lg">
-                          <Camera className="w-4 h-4 mr-2"/> Cambiar Logo
-                          <input type="file" className="hidden" accept="image/*" onChange={handleLogoUpload}/>
-                      </label>
-                  </div>
-
-                  {/* Background Settings */}
-                  <div className="bg-stone-50 p-8 rounded-3xl border border-stone-200 flex flex-col items-center text-center">
-                      <div className="w-40 h-40 bg-white rounded-2xl flex items-center justify-center shadow-lg mb-6 overflow-hidden border-4 border-white relative group">
-                          {globalSettings.backgroundImage ? (
-                              <img src={globalSettings.backgroundImage} className="w-full h-full object-cover" alt="Fondo Actual"/>
-                          ) : (
-                              <div className="w-full h-full" style={{ backgroundColor: globalSettings.backgroundColor || '#fafaf9' }}></div>
-                          )}
-                      </div>
-                      <h4 className="font-bold text-stone-800 text-lg mb-2">Fondo de Pantalla</h4>
-                      <p className="text-stone-500 text-sm mb-6">Personaliza el aspecto general de la aplicación.</p>
-                      
-                      <div className="flex flex-col gap-4 w-full items-center">
-                          <label className="bg-white border border-stone-300 text-stone-700 px-6 py-3 rounded-xl font-bold text-sm cursor-pointer hover:bg-stone-50 transition-colors flex items-center shadow-sm">
-                              <ImageIcon className="w-4 h-4 mr-2"/> Subir Nuevo Fondo
-                              <input type="file" className="hidden" accept="image/*" onChange={handleBackgroundUpload}/>
-                          </label>
+          <div className="space-y-10">
+              {/* General Settings */}
+              <div className="bg-white rounded-[2.5rem] shadow-sm border border-stone-100 p-10">
+                  <h3 className="text-2xl font-serif font-bold text-stone-900 mb-8">Configuración General</h3>
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+                      {/* Logo Settings */}
+                      <div className="bg-stone-50 p-8 rounded-3xl border border-stone-200 flex flex-col items-center text-center">
+                          <div className="w-40 h-40 bg-white rounded-full flex items-center justify-center shadow-lg mb-6 overflow-hidden border-4 border-white relative group">
+                              {currentLogo ? (
+                                  <img src={currentLogo} className="w-full h-full object-cover" alt="Logo Actual"/>
+                              ) : (
+                                  <div className="w-full h-full bg-stone-200 animate-pulse"></div>
+                              )}
+                          </div>
+                          <h4 className="font-bold text-stone-800 text-lg mb-2">Logo Principal</h4>
+                          <p className="text-stone-500 text-sm mb-6">Este logo se muestra en la pantalla de inicio, login y barra lateral.</p>
                           
-                          <div className="flex gap-2 mt-2">
-                              {[ '#fafaf9', '#fff1f2', '#eff6ff', '#1c1917' ].map(color => (
+                          <label className="bg-zinc-900 text-white px-6 py-3 rounded-xl font-bold text-sm cursor-pointer hover:bg-black transition-colors flex items-center shadow-lg">
+                              <Camera className="w-4 h-4 mr-2"/> Cambiar Logo
+                              <input type="file" className="hidden" accept="image/*" onChange={handleLogoUpload}/>
+                          </label>
+                      </div>
+
+                      {/* Background Settings */}
+                      <div className="bg-stone-50 p-8 rounded-3xl border border-stone-200 flex flex-col items-center text-center">
+                          <div className="w-40 h-40 bg-white rounded-2xl flex items-center justify-center shadow-lg mb-6 overflow-hidden border-4 border-white relative group">
+                              {globalSettings.backgroundImage ? (
+                                  <img src={globalSettings.backgroundImage} className="w-full h-full object-cover" alt="Fondo Actual"/>
+                              ) : (
+                                  <div className="w-full h-full" style={{ backgroundColor: globalSettings.backgroundColor || '#fafaf9' }}></div>
+                              )}
+                          </div>
+                          <h4 className="font-bold text-stone-800 text-lg mb-2">Fondo de Pantalla</h4>
+                          <p className="text-stone-500 text-sm mb-6">Personaliza el aspecto general de la aplicación.</p>
+                          
+                          <div className="flex flex-col gap-4 w-full items-center">
+                              <label className="bg-white border border-stone-300 text-stone-700 px-6 py-3 rounded-xl font-bold text-sm cursor-pointer hover:bg-stone-50 transition-colors flex items-center shadow-sm">
+                                  <ImageIcon className="w-4 h-4 mr-2"/> Subir Nuevo Fondo
+                                  <input type="file" className="hidden" accept="image/*" onChange={handleBackgroundUpload}/>
+                              </label>
+                              
+                              <div className="flex gap-2 mt-2">
+                                  {[ '#fafaf9', '#fff1f2', '#eff6ff', '#1c1917' ].map(color => (
+                                      <button 
+                                        key={color}
+                                        onClick={() => handleBackgroundColorChange(color)}
+                                        className={`w-8 h-8 rounded-full border-2 ${globalSettings.backgroundColor === color && !globalSettings.backgroundImage ? 'border-zinc-900 scale-110' : 'border-white shadow-sm'}`}
+                                        style={{ backgroundColor: color }}
+                                        title={color}
+                                      />
+                                  ))}
                                   <button 
-                                    key={color}
-                                    onClick={() => handleBackgroundColorChange(color)}
-                                    className={`w-8 h-8 rounded-full border-2 ${globalSettings.backgroundColor === color && !globalSettings.backgroundImage ? 'border-zinc-900 scale-110' : 'border-white shadow-sm'}`}
-                                    style={{ backgroundColor: color }}
-                                    title={color}
-                                  />
-                              ))}
-                              <button 
-                                onClick={() => handleBackgroundColorChange('#fafaf9')}
-                                className="text-xs font-bold text-stone-400 hover:text-stone-600 underline ml-2"
-                              >
-                                  Reset
-                              </button>
+                                    onClick={() => handleBackgroundColorChange('#fafaf9')}
+                                    className="text-xs font-bold text-stone-400 hover:text-stone-600 underline ml-2"
+                                  >
+                                      Reset
+                                  </button>
+                              </div>
                           </div>
                       </div>
                   </div>
+
+                  {/* Uploaded Backgrounds Gallery */}
+                  {globalSettings.uploadedBackgrounds && globalSettings.uploadedBackgrounds.length > 0 && (
+                      <div className="mt-10 pt-10 border-t border-stone-100">
+                          <h4 className="text-xl font-serif font-bold text-stone-800 mb-6">Galería de Fondos</h4>
+                          <div className="grid grid-cols-3 md:grid-cols-5 gap-4">
+                              {globalSettings.uploadedBackgrounds.map((bgUrl, idx) => (
+                                  <div 
+                                    key={idx} 
+                                    className={`relative group rounded-xl overflow-hidden cursor-pointer border-2 transition-all aspect-video ${globalSettings.backgroundImage === bgUrl ? 'border-zinc-900 shadow-md ring-2 ring-zinc-200' : 'border-transparent hover:border-zinc-300'}`}
+                                    onClick={() => handleSelectBackground(bgUrl)}
+                                  >
+                                      <img src={bgUrl} className="w-full h-full object-cover" alt={`Fondo ${idx}`}/>
+                                      
+                                      {globalSettings.backgroundImage === bgUrl && (
+                                          <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
+                                              <Check className="w-8 h-8 text-white drop-shadow-md"/>
+                                          </div>
+                                      )}
+
+                                      <button 
+                                          onClick={(e) => { e.stopPropagation(); handleDeleteBackground(bgUrl); }}
+                                          className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600 shadow-sm"
+                                          title="Eliminar fondo"
+                                      >
+                                          <X size={12}/>
+                                      </button>
+                                  </div>
+                              ))}
+                          </div>
+                      </div>
+                  )}
               </div>
 
-              {/* Uploaded Backgrounds Gallery */}
-              {globalSettings.uploadedBackgrounds && globalSettings.uploadedBackgrounds.length > 0 && (
-                  <div className="mt-10 pt-10 border-t border-stone-100">
-                      <h4 className="text-xl font-serif font-bold text-stone-800 mb-6">Galería de Fondos</h4>
-                      <div className="grid grid-cols-3 md:grid-cols-5 gap-4">
-                          {globalSettings.uploadedBackgrounds.map((bgUrl, idx) => (
-                              <div 
-                                key={idx} 
-                                className={`relative group rounded-xl overflow-hidden cursor-pointer border-2 transition-all aspect-video ${globalSettings.backgroundImage === bgUrl ? 'border-zinc-900 shadow-md ring-2 ring-zinc-200' : 'border-transparent hover:border-zinc-300'}`}
-                                onClick={() => handleSelectBackground(bgUrl)}
-                              >
-                                  <img src={bgUrl} className="w-full h-full object-cover" alt={`Fondo ${idx}`}/>
-                                  
-                                  {globalSettings.backgroundImage === bgUrl && (
-                                      <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
-                                          <Check className="w-8 h-8 text-white drop-shadow-md"/>
-                                      </div>
-                                  )}
-
-                                  <button 
-                                      onClick={(e) => { e.stopPropagation(); handleDeleteBackground(bgUrl); }}
-                                      className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600 shadow-sm"
-                                      title="Eliminar fondo"
-                                  >
-                                      <X size={12}/>
-                                  </button>
-                              </div>
-                          ))}
+              {/* Disclaimer Settings */}
+              <div className="bg-white rounded-[2.5rem] shadow-sm border border-stone-100 p-10">
+                  <h3 className="text-2xl font-serif font-bold text-stone-900 mb-6">Pie de Página Global</h3>
+                  <div className="space-y-4">
+                      <p className="text-sm text-stone-500">Este texto aparecerá al final de todas las páginas de la aplicación.</p>
+                      <div className="relative">
+                          <Type className="absolute left-4 top-4 text-stone-400 w-5 h-5"/>
+                          <textarea 
+                              value={editedDisclaimer}
+                              onChange={e => setEditedDisclaimer(e.target.value)}
+                              className="w-full p-4 pl-12 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-rose-200 text-stone-700 min-h-[100px]"
+                              placeholder="Escribe el aviso legal o disclaimer..."
+                          />
+                      </div>
+                      <div className="flex justify-end">
+                          <button 
+                              onClick={handleSaveDisclaimer}
+                              className="px-6 py-3 bg-zinc-900 text-white rounded-xl font-bold hover:bg-black transition-colors flex items-center"
+                          >
+                              <Save className="w-4 h-4 mr-2"/> Guardar Aviso
+                          </button>
                       </div>
                   </div>
-              )}
+              </div>
           </div>
       )}
 
@@ -774,135 +810,6 @@ La Administración`;
                 </table>
             </div>
         </div>
-      )}
-
-      {/* Create User Modal */}
-      {isCreating && (
-          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white rounded-[2.5rem] p-6 md:p-10 max-w-md w-full shadow-2xl relative max-h-[90vh] overflow-y-auto">
-                  <div className="flex justify-between items-center mb-8">
-                      <h3 className="text-2xl font-serif font-bold text-stone-800">Invitar Usuario</h3>
-                      <button onClick={() => setIsCreating(false)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X className="w-5 h-5"/></button>
-                  </div>
-                  <form onSubmit={handleCreateUser} className="space-y-6">
-                      <div>
-                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Nombre Completo</label>
-                          <input 
-                              required
-                              value={newUser.name}
-                              onChange={e => setNewUser({...newUser, name: e.target.value})}
-                              className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 outline-none"
-                              placeholder="Ej. María García"
-                          />
-                      </div>
-                      <div>
-                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Correo Electrónico</label>
-                          <input 
-                              required
-                              type="email"
-                              value={newUser.email}
-                              onChange={e => setNewUser({...newUser, email: e.target.value})}
-                              className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 outline-none"
-                              placeholder="ejemplo@email.com"
-                          />
-                      </div>
-                      <div>
-                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Rol</label>
-                          <div className="grid grid-cols-2 gap-2">
-                              {Object.values(UserRole).map(role => (
-                                  <button
-                                    key={role}
-                                    type="button"
-                                    onClick={() => setNewUser({...newUser, role})}
-                                    className={`py-3 rounded-xl text-xs font-bold uppercase transition-all ${newUser.role === role ? 'bg-stone-800 text-white shadow-md' : 'bg-stone-50 text-stone-500 hover:bg-stone-100'}`}
-                                  >
-                                      {role}
-                                  </button>
-                              ))}
-                          </div>
-                      </div>
-                      <div className="p-4 bg-rose-50 rounded-xl text-xs text-rose-700 font-bold border border-rose-100">
-                          Al hacer clic en "Invitar", se abrirá tu aplicación de correo para enviar las credenciales.
-                      </div>
-                      <div className="pt-4 flex gap-4">
-                          <button type="button" onClick={() => setIsCreating(false)} className="flex-1 py-4 text-stone-500 font-bold hover:text-stone-800">Cancelar</button>
-                          <button type="submit" className="flex-1 py-4 bg-stone-900 text-white rounded-2xl font-bold shadow-lg hover:bg-black transition-colors">Invitar</button>
-                      </div>
-                  </form>
-              </div>
-          </div>
-      )}
-
-      {/* Edit User Modal */}
-      {editingUser && (
-          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white rounded-[2.5rem] p-10 max-w-md w-full shadow-2xl">
-                  <div className="flex justify-between items-center mb-8">
-                      <h3 className="text-2xl font-serif font-bold text-stone-800">Editar Usuario</h3>
-                      <button onClick={() => setEditingUser(null)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X className="w-5 h-5"/></button>
-                  </div>
-                  <div className="space-y-6">
-                      <div>
-                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Nombre Completo</label>
-                          <input 
-                              required
-                              value={editForm.name}
-                              onChange={e => setEditForm({...editForm, name: e.target.value})}
-                              className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 outline-none"
-                          />
-                      </div>
-                      <div>
-                          <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Rol</label>
-                          <div className="grid grid-cols-2 gap-2">
-                              {Object.values(UserRole).map(role => (
-                                  <button
-                                    key={role}
-                                    type="button"
-                                    onClick={() => setEditForm({...editForm, role})}
-                                    className={`py-3 rounded-xl text-xs font-bold uppercase transition-all ${editForm.role === role ? 'bg-stone-800 text-white shadow-md' : 'bg-stone-50 text-stone-500 hover:bg-stone-100'}`}
-                                  >
-                                      {role}
-                                  </button>
-                              ))}
-                          </div>
-                      </div>
-                      <div className="pt-4 flex gap-4">
-                          <button onClick={() => setEditingUser(null)} className="flex-1 py-4 text-stone-500 font-bold hover:text-stone-800">Cancelar</button>
-                          <button onClick={handleSaveEditUser} className="flex-1 py-4 bg-stone-900 text-white rounded-2xl font-bold shadow-lg hover:bg-black transition-colors">Guardar</button>
-                      </div>
-                  </div>
-              </div>
-          </div>
-      )}
-
-      {/* Preview Modal */}
-      {showPreview && (
-          <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white rounded-[2.5rem] p-8 max-w-2xl w-full shadow-2xl relative max-h-[90vh] overflow-y-auto">
-                  <button onClick={() => setShowPreview(false)} className="absolute top-6 right-6 text-stone-400 hover:text-stone-800"><X size={20}/></button>
-                  
-                  <div className="text-center mb-6 border-b border-stone-100 pb-4">
-                      <div className="w-12 h-12 bg-rose-50 rounded-full flex items-center justify-center mx-auto mb-2">
-                          <Eye className="w-6 h-6 text-rose-500"/>
-                      </div>
-                      <h3 className="text-xl font-serif font-bold text-stone-800">Vista Previa del Boletín</h3>
-                      <p className="text-xs text-stone-400 uppercase tracking-widest">Contenido a enviar</p>
-                  </div>
-
-                  <div className="bg-stone-50 p-6 rounded-2xl text-stone-700 font-serif whitespace-pre-wrap leading-relaxed text-sm border border-stone-200">
-                      {previewContent}
-                  </div>
-
-                  <div className="mt-8 flex justify-end gap-3">
-                      <button onClick={() => setShowPreview(false)} className="px-6 py-3 text-stone-500 font-bold hover:text-stone-800">
-                          Volver
-                      </button>
-                      <button onClick={handleSendNewsletter} className="bg-rose-600 text-white px-8 py-3 rounded-full font-bold shadow-lg hover:bg-rose-700 transition-all flex items-center">
-                          <Send className="w-4 h-4 mr-2"/> Enviar Ahora
-                      </button>
-                  </div>
-              </div>
-          </div>
       )}
     </div>
   );

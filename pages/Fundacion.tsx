@@ -1,7 +1,8 @@
+
 import React, { useState, useEffect } from 'react';
-import { User, UserRole, FundacionBlock, FundacionFile } from '../types';
+import { User, UserRole, FundacionBlock, FundacionFile, Partner, FundacionProject } from '../types';
 import { mockService } from '../services/mockService';
-import { Edit2, Trash2, Plus, Save, X, Image as ImageIcon, FileText, Paperclip, Layout, Upload } from 'lucide-react';
+import { Edit2, Trash2, Plus, Save, X, Image as ImageIcon, FileText, Paperclip, Layout, Upload, Handshake, Link as LinkIcon, Loader2, PenTool, Globe, Calendar, Filter } from 'lucide-react';
 import { RichText } from '../components/RichText';
 
 interface FundacionProps {
@@ -11,30 +12,50 @@ interface FundacionProps {
 export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
   const [blocks, setBlocks] = useState<FundacionBlock[]>([]);
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const [partners, setPartners] = useState<Partner[]>([]);
+  const [projects, setProjects] = useState<FundacionProject[]>([]);
   
-  // Form State for Adding/Editing
+  // Filter State
+  const [selectedCategory, setSelectedCategory] = useState<string>('TODOS');
+
+  // Form State for Adding/Editing Block
   const [formTitle, setFormTitle] = useState('');
   const [formText, setFormText] = useState('');
   const [formImage, setFormImage] = useState('');
   const [formFiles, setFormFiles] = useState<FundacionFile[]>([]);
-  
   const [isAdding, setIsAdding] = useState(false);
+
+  // Form State for Projects
+  const [isAddingProject, setIsAddingProject] = useState(false);
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [projectForm, setProjectForm] = useState<Partial<FundacionProject>>({});
+
+  // Form State for Adding Partner
+  const [isAddingPartner, setIsAddingPartner] = useState(false);
+  const [partnerName, setPartnerName] = useState('');
+  const [partnerUrl, setPartnerUrl] = useState('');
+  const [partnerLogo, setPartnerLogo] = useState('');
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
 
   const isAdmin = user.role === UserRole.ADMIN;
 
   useEffect(() => {
-    refreshBlocks();
+    refreshData();
   }, []);
 
-  const refreshBlocks = async () => {
+  const refreshData = async () => {
     const blocksData = await mockService.getFundacionBlocks();
+    const partnersData = await mockService.getPartners();
+    const projectsData = await mockService.getFundacionProjects();
     setBlocks(blocksData);
+    setPartners(partnersData);
+    setProjects(projectsData);
   };
 
   const handleDelete = async (id: string) => {
     if (window.confirm('¿Estás seguro de que quieres eliminar este bloque?')) {
       await mockService.deleteFundacionBlock(id);
-      refreshBlocks();
+      refreshData();
     }
   };
 
@@ -59,7 +80,7 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
       };
       await mockService.updateFundacionBlock(updatedBlock);
       setEditingBlockId(null);
-      refreshBlocks();
+      refreshData();
     }
   };
 
@@ -81,7 +102,7 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
     };
 
     await mockService.addFundacionBlock(newBlock);
-    refreshBlocks();
+    refreshData();
     setIsAdding(false);
     resetForm();
   };
@@ -116,6 +137,88 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
       setFormFiles(formFiles.filter((_, i) => i !== index));
   };
 
+  // --- Project Logic ---
+  const handleProjectImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files && e.target.files[0]) {
+          const url = await mockService.uploadFile(e.target.files[0]);
+          setProjectForm({ ...projectForm, imageUrl: url });
+      }
+  };
+
+  const handleSaveProject = async () => {
+      if (!projectForm.title || !projectForm.description) return;
+      const projectData: FundacionProject = {
+          id: editingProjectId || Date.now().toString(),
+          title: projectForm.title!,
+          description: projectForm.description!,
+          category: projectForm.category || 'General',
+          status: projectForm.status || 'Planificado',
+          imageUrl: projectForm.imageUrl,
+          linkUrl: projectForm.linkUrl
+      };
+
+      if (editingProjectId) {
+          await mockService.updateFundacionProject(projectData);
+      } else {
+          await mockService.addFundacionProject(projectData);
+      }
+      setIsAddingProject(false);
+      setEditingProjectId(null);
+      setProjectForm({});
+      refreshData();
+  };
+
+  const handleDeleteProject = async (id: string) => {
+      if (window.confirm('¿Eliminar proyecto?')) {
+          await mockService.deleteFundacionProject(id);
+          refreshData();
+      }
+  };
+
+  const startEditProject = (p: FundacionProject) => {
+      setEditingProjectId(p.id);
+      setProjectForm(p);
+      setIsAddingProject(true);
+  };
+
+  const categories = ['TODOS', ...Array.from(new Set(projects.map(p => p.category)))];
+  const filteredProjects = selectedCategory === 'TODOS' ? projects : projects.filter(p => p.category === selectedCategory);
+
+  // --- Partner Logic ---
+  const handlePartnerLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files && e.target.files[0]) {
+          setIsUploadingLogo(true);
+          try {
+              const url = await mockService.uploadFile(e.target.files[0]);
+              setPartnerLogo(url);
+          } finally {
+              setIsUploadingLogo(false);
+          }
+      }
+  };
+
+  const handleAddPartner = async () => {
+      if (!partnerName || !partnerLogo) return;
+      await mockService.addPartner({
+          id: Date.now().toString(),
+          name: partnerName,
+          logoUrl: partnerLogo,
+          url: partnerUrl
+      });
+      setIsAddingPartner(false);
+      setPartnerName('');
+      setPartnerLogo('');
+      setPartnerUrl('');
+      refreshData();
+  };
+
+  const handleDeletePartner = async (id: string) => {
+      if (window.confirm("¿Eliminar este colaborador?")) {
+          await mockService.deletePartner(id);
+          refreshData();
+      }
+  };
+
   return (
     <div className="max-w-5xl mx-auto space-y-12 p-6">
       <div className="text-center space-y-4">
@@ -129,6 +232,7 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
         <div className="w-24 h-1 bg-rose-300 mx-auto rounded-full mt-6"></div>
       </div>
 
+      {/* Main Blocks */}
       <div className="space-y-16">
         {blocks.map((block) => (
           <div key={block.id} className="relative group">
@@ -356,6 +460,221 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
           )}
         </div>
       )}
+
+      {/* Projects Section */}
+      <div className="pt-16 border-t border-zinc-100">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+              <div>
+                  <h3 className="text-2xl font-serif font-bold text-zinc-900 flex items-center">
+                      <PenTool className="w-6 h-6 mr-3 text-zinc-400"/> Proyectos Destacados
+                  </h3>
+                  <p className="text-zinc-500 text-sm mt-2">Iniciativas activas y futuras de la Fundación.</p>
+              </div>
+              {isAdmin && !isAddingProject && (
+                  <button onClick={() => { setProjectForm({}); setEditingProjectId(null); setIsAddingProject(true); }} className="flex items-center text-xs font-bold bg-zinc-900 text-white px-4 py-3 rounded-full hover:bg-black transition-colors shadow-lg">
+                      <Plus className="w-3 h-3 mr-1"/> Añadir Proyecto
+                  </button>
+              )}
+          </div>
+
+          {/* Filter Bar */}
+          {categories.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto pb-4 mb-6">
+                  {categories.map(cat => (
+                      <button 
+                        key={cat}
+                        onClick={() => setSelectedCategory(cat)}
+                        className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-all ${selectedCategory === cat ? 'bg-rose-500 text-white shadow-md' : 'bg-white text-zinc-500 border border-zinc-200 hover:bg-zinc-50'}`}
+                      >
+                          {cat}
+                      </button>
+                  ))}
+              </div>
+          )}
+
+          {/* Project Form */}
+          {isAddingProject && (
+              <div className="bg-zinc-50 p-8 rounded-[2rem] border border-zinc-200 mb-10 animate-in fade-in slide-in-from-top-4">
+                  <div className="flex justify-between items-center mb-6">
+                      <h4 className="font-bold text-zinc-800 text-lg">
+                          {editingProjectId ? 'Editar Proyecto' : 'Nuevo Proyecto'}
+                      </h4>
+                      <button onClick={() => setIsAddingProject(false)} className="p-2 hover:bg-zinc-200 rounded-full text-zinc-500"><X size={20}/></button>
+                  </div>
+                  
+                  <div className="space-y-4">
+                      <div>
+                          <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">Título</label>
+                          <input className="w-full p-3 rounded-xl border border-zinc-200 bg-white" value={projectForm.title || ''} onChange={e => setProjectForm({...projectForm, title: e.target.value})}/>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div>
+                              <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">Categoría</label>
+                              <input className="w-full p-3 rounded-xl border border-zinc-200 bg-white" placeholder="Ej. Restauración" value={projectForm.category || ''} onChange={e => setProjectForm({...projectForm, category: e.target.value})}/>
+                          </div>
+                          <div>
+                              <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">Estado</label>
+                              <select className="w-full p-3 rounded-xl border border-zinc-200 bg-white" value={projectForm.status || ''} onChange={e => setProjectForm({...projectForm, status: e.target.value as any})}>
+                                  <option value="Planificado">Planificado</option>
+                                  <option value="Activo">Activo</option>
+                                  <option value="Completado">Completado</option>
+                              </select>
+                          </div>
+                      </div>
+                      <div>
+                          <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">Descripción</label>
+                          <textarea className="w-full p-3 rounded-xl border border-zinc-200 bg-white h-24 resize-none" value={projectForm.description || ''} onChange={e => setProjectForm({...projectForm, description: e.target.value})}/>
+                      </div>
+                      <div>
+                          <label className="block text-xs font-bold text-zinc-400 uppercase mb-1">Imagen (Opcional)</label>
+                          <div className="flex items-center gap-4">
+                              {projectForm.imageUrl && <img src={projectForm.imageUrl} className="w-16 h-16 rounded-lg object-cover bg-zinc-200"/>}
+                              <label className="cursor-pointer px-4 py-2 bg-white border border-zinc-200 rounded-lg text-sm font-bold text-zinc-600 hover:bg-zinc-50">
+                                  Subir Imagen
+                                  <input type="file" className="hidden" accept="image/*" onChange={handleProjectImageUpload}/>
+                              </label>
+                          </div>
+                      </div>
+                      <div className="flex justify-end pt-4">
+                          <button onClick={handleSaveProject} className="px-8 py-3 bg-zinc-900 text-white rounded-xl font-bold shadow-lg hover:bg-black transition-colors">Guardar Proyecto</button>
+                      </div>
+                  </div>
+              </div>
+          )}
+
+          {/* Project Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {filteredProjects.map(project => (
+                  <div key={project.id} className="group bg-white rounded-3xl border border-zinc-100 overflow-hidden shadow-sm hover:shadow-lg transition-all relative flex flex-col h-full">
+                      <div className="h-48 bg-zinc-100 relative overflow-hidden">
+                          {project.imageUrl ? (
+                              <img src={project.imageUrl} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" alt={project.title}/>
+                          ) : (
+                              <div className="w-full h-full flex items-center justify-center text-zinc-300">
+                                  <Layout size={40}/>
+                              </div>
+                          )}
+                          <div className="absolute top-4 left-4 flex gap-2">
+                              <span className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide bg-white/90 backdrop-blur-sm
+                                  ${project.status === 'Activo' ? 'text-emerald-600' : project.status === 'Completado' ? 'text-zinc-500' : 'text-amber-600'}
+                              `}>
+                                  {project.status}
+                              </span>
+                          </div>
+                          {isAdmin && (
+                              <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <button onClick={() => startEditProject(project)} className="p-2 bg-white/90 rounded-full text-zinc-600 hover:text-zinc-900 shadow-sm"><Edit2 size={14}/></button>
+                                  <button onClick={() => handleDeleteProject(project.id)} className="p-2 bg-white/90 rounded-full text-red-400 hover:text-red-600 shadow-sm"><Trash2 size={14}/></button>
+                              </div>
+                          )}
+                      </div>
+                      <div className="p-6 flex flex-col flex-1">
+                          <span className="text-xs font-bold text-rose-500 uppercase tracking-widest mb-2">{project.category}</span>
+                          <h4 className="text-xl font-serif font-bold text-zinc-900 mb-3">{project.title}</h4>
+                          <p className="text-sm text-zinc-500 leading-relaxed mb-4 flex-1">{project.description}</p>
+                          {project.linkUrl && (
+                              <a href={project.linkUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center text-xs font-bold text-zinc-800 hover:text-rose-600 transition-colors mt-auto">
+                                  Más Información <Globe size={12} className="ml-1"/>
+                              </a>
+                          )}
+                      </div>
+                  </div>
+              ))}
+              {filteredProjects.length === 0 && !isAddingProject && (
+                  <div className="col-span-full py-12 text-center text-zinc-400 italic bg-zinc-50 rounded-3xl border border-dashed border-zinc-200">
+                      No hay proyectos en esta categoría.
+                  </div>
+              )}
+          </div>
+      </div>
+
+      {/* Partners Banner */}
+      <div className="pt-16 border-t border-zinc-100">
+          <div className="flex justify-between items-end mb-8">
+              <div>
+                  <h3 className="text-2xl font-serif font-bold text-zinc-900 flex items-center">
+                      <Handshake className="w-6 h-6 mr-3 text-zinc-400"/> Colaboradores y Mecenas
+                  </h3>
+                  <p className="text-zinc-500 text-sm mt-2 max-w-lg">
+                      Agradecemos el apoyo de las organizaciones y personas que hacen posible nuestra misión.
+                  </p>
+              </div>
+              {isAdmin && !isAddingPartner && (
+                  <button onClick={() => setIsAddingPartner(true)} className="flex items-center text-xs font-bold bg-zinc-100 hover:bg-zinc-200 text-zinc-600 px-4 py-2 rounded-full transition-colors">
+                      <Plus className="w-3 h-3 mr-1"/> Añadir Colaborador
+                  </button>
+              )}
+          </div>
+
+          {/* Add Partner Form */}
+          {isAddingPartner && (
+              <div className="bg-zinc-50 p-6 rounded-2xl border border-zinc-200 mb-8 animate-in fade-in slide-in-from-top-2">
+                  <h4 className="font-bold text-sm text-zinc-800 uppercase tracking-wide mb-4">Nuevo Colaborador</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                      <div>
+                          <input 
+                              value={partnerName}
+                              onChange={e => setPartnerName(e.target.value)}
+                              placeholder="Nombre de la entidad..."
+                              className="w-full p-3 rounded-xl border border-zinc-200 text-sm"
+                          />
+                      </div>
+                      <div>
+                          <input 
+                              value={partnerUrl}
+                              onChange={e => setPartnerUrl(e.target.value)}
+                              placeholder="Sitio Web (opcional)..."
+                              className="w-full p-3 rounded-xl border border-zinc-200 text-sm"
+                          />
+                      </div>
+                      <div className="flex items-center gap-2">
+                          <label className="flex-1 cursor-pointer bg-white border border-zinc-200 p-3 rounded-xl text-sm text-zinc-500 hover:bg-zinc-50 flex items-center justify-center relative overflow-hidden">
+                              {isUploadingLogo ? <Loader2 className="w-4 h-4 animate-spin"/> : (partnerLogo ? <span className="text-emerald-500 font-bold">Logo subido</span> : <span className="flex items-center"><Upload className="w-4 h-4 mr-2"/> Subir Logo</span>)}
+                              <input type="file" className="hidden" accept="image/*" onChange={handlePartnerLogoUpload} disabled={isUploadingLogo}/>
+                          </label>
+                          {partnerLogo && <img src={partnerLogo} className="w-10 h-10 rounded-full object-cover border border-zinc-200"/>}
+                      </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                      <button onClick={() => setIsAddingPartner(false)} className="px-4 py-2 text-zinc-500 font-bold text-sm hover:text-zinc-800">Cancelar</button>
+                      <button onClick={handleAddPartner} disabled={!partnerName || !partnerLogo} className="px-6 py-2 bg-zinc-900 text-white rounded-xl font-bold text-sm hover:bg-black disabled:opacity-50">Guardar</button>
+                  </div>
+              </div>
+          )}
+
+          {/* Partners Grid */}
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">
+              {partners.map(partner => (
+                  <div key={partner.id} className="group relative bg-white p-6 rounded-2xl border border-zinc-100 flex flex-col items-center justify-center hover:shadow-lg transition-all hover:-translate-y-1">
+                      <div className="w-20 h-20 mb-4 flex items-center justify-center grayscale group-hover:grayscale-0 transition-all opacity-70 group-hover:opacity-100">
+                          <img src={partner.logoUrl} alt={partner.name} className="max-w-full max-h-full object-contain"/>
+                      </div>
+                      <h5 className="font-bold text-zinc-800 text-xs text-center">{partner.name}</h5>
+                      
+                      {partner.url && (
+                          <a href={partner.url} target="_blank" rel="noopener noreferrer" className="absolute inset-0 z-0" title={`Visitar ${partner.name}`}>
+                              <span className="sr-only">Visitar</span>
+                          </a>
+                      )}
+
+                      {/* Admin Delete */}
+                      {isAdmin && (
+                          <button 
+                              onClick={(e) => { e.stopPropagation(); e.preventDefault(); handleDeletePartner(partner.id); }}
+                              className="absolute top-2 right-2 p-1.5 text-zinc-300 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors z-10"
+                          >
+                              <Trash2 size={14}/>
+                          </button>
+                      )}
+                  </div>
+              ))}
+              {partners.length === 0 && !isAddingPartner && (
+                  <div className="col-span-full py-8 text-center text-zinc-400 italic text-sm">
+                      Aún no hay colaboradores registrados.
+                  </div>
+              )}
+          </div>
+      </div>
     </div>
   );
 };

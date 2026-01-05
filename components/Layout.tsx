@@ -1,9 +1,10 @@
 
 import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
-import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera, Mail, HeartHandshake, User as UserIcon, Trash2, Save } from 'lucide-react';
+import { Menu, X, Home, Users, BookOpen, Map, Calendar, Settings, LogOut, Image as ImageIcon, Gamepad2, Mic2, Landmark, Camera, Mail, HeartHandshake, User as UserIcon, Trash2, Save, Info } from 'lucide-react';
 import { mockService } from '../services/mockService';
 import { authService } from '../services/authService';
+import { RichText } from './RichText';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -53,7 +54,7 @@ const NavItem = ({
 export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, currentPage, onNavigate, onUserUpdate }) => {
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [logoUrl, setLogoUrl] = useState('');
-  const [globalSettings, setGlobalSettings] = useState<{backgroundColor?: string, backgroundImage?: string}>({});
+  const [globalSettings, setGlobalSettings] = useState<{backgroundColor?: string, backgroundImage?: string, footerDisclaimer?: string}>({});
   
   // Profile Modal State
   const [isProfileModalOpen, setProfileModalOpen] = useState(false);
@@ -277,9 +278,26 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 pt-24 lg:pt-0 min-h-screen overflow-y-auto lg:p-6 relative z-0">
-        <div className="max-w-7xl mx-auto lg:rounded-[2.5rem] min-h-[calc(100vh-3rem)]">
-          {children}
+      <main className="flex-1 pt-24 lg:pt-0 min-h-screen overflow-y-auto lg:p-6 relative z-0 flex flex-col">
+        <div className="max-w-7xl mx-auto lg:rounded-[2.5rem] min-h-[calc(100vh-3rem)] flex flex-col">
+          <div className="flex-1">
+            {children}
+          </div>
+          
+          {/* Global Footer Disclaimer */}
+          {globalSettings.footerDisclaimer && (
+              <div className="mt-12 mb-6 px-8 text-center">
+                  <div className="max-w-3xl mx-auto">
+                      <div className="h-px bg-zinc-200 mb-6 w-full opacity-50"></div>
+                      <div className="flex justify-center mb-2 text-zinc-300">
+                          <Info size={16} />
+                      </div>
+                      <p className="text-[10px] text-zinc-400 font-medium leading-relaxed uppercase tracking-wider">
+                          {globalSettings.footerDisclaimer}
+                      </p>
+                  </div>
+              </div>
+          )}
         </div>
       </main>
 

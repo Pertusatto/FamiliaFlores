@@ -16,6 +16,7 @@ export interface GlobalSettings {
   backgroundColor?: string;
   backgroundImage?: string;
   uploadedBackgrounds?: string[]; // History of uploaded backgrounds
+  footerDisclaimer?: string; // New: Global disclaimer text
 }
 
 // Kept for backward compatibility references, but logic will use strings
@@ -237,6 +238,23 @@ export interface FundacionBlock {
   imageUrl?: string;
   files?: FundacionFile[];
   order: number;
+}
+
+export interface FundacionProject {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  status: 'Activo' | 'Completado' | 'Planificado';
+  imageUrl?: string;
+  linkUrl?: string;
+}
+
+export interface Partner {
+  id: string;
+  name: string;
+  logoUrl: string;
+  url?: string;
 }
 
 // Admin / Contact

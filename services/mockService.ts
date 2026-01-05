@@ -1,5 +1,5 @@
 
-import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail, RoomMedia, VisitLog, GlobalSettings } from '../types';
+import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FundacionProject, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail, RoomMedia, VisitLog, GlobalSettings, Partner } from '../types';
 import { db, storage } from '../firebase';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, getDoc, addDoc, query, where, orderBy, limit, getCountFromServer } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -8,6 +8,7 @@ const ENABLE_FIRESTORE = true;
 
 // --- INITIAL CONSTANTS (Fallback Data) ---
 const DEFAULT_LOGO = "https://img.freepik.com/premium-vector/pink-tower-building-watercolor-sketch_1165330-176.jpg?w=360";
+const DEFAULT_DISCLAIMER = "Este portal es privado y exclusivo para miembros de la Familia Flores. La información aquí contenida es confidencial y no debe ser compartida sin autorización. © 2024 Fundación Familia Flores.";
 
 // --- MOCK DATA ---
 const MOCK_USERS: User[] = [
@@ -153,6 +154,37 @@ const MOCK_FUNDACION_BLOCKS: FundacionBlock[] = [
   }
 ];
 
+const MOCK_PROJECTS: FundacionProject[] = [
+    {
+        id: 'fp1',
+        title: 'Restauración del Claustro',
+        description: 'Proyecto para rehabilitar el suelo original del claustro del convento, dañado por las humedades.',
+        category: 'Patrimonio',
+        status: 'Activo',
+        imageUrl: 'https://picsum.photos/id/200/400/300'
+    },
+    {
+        id: 'fp2',
+        title: 'Becas de Estudio Familiares',
+        description: 'Fondo anual para apoyar los estudios universitarios de los miembros más jóvenes de la familia.',
+        category: 'Social',
+        status: 'Planificado'
+    },
+    {
+        id: 'fp3',
+        title: 'Digitalización Archivo 1920-1950',
+        description: 'Escaneo y catalogación de más de 500 cartas y documentos de la época de posguerra.',
+        category: 'Investigación',
+        status: 'Completado',
+        imageUrl: 'https://picsum.photos/id/300/400/300'
+    }
+];
+
+const MOCK_PARTNERS: Partner[] = [
+    { id: 'pt1', name: 'Ayuntamiento de Vélez-Blanco', logoUrl: 'https://via.placeholder.com/150?text=Ayuntamiento', url: 'https://velezblanco.es' },
+    { id: 'pt2', name: 'Asociación Cultural Los Vélez', logoUrl: 'https://via.placeholder.com/150?text=Asociacion' }
+];
+
 const MOCK_MESSAGES: ContactMessage[] = [
     { id: 'msg1', fromUserId: '2', fromUserName: 'Carlos Flores', fromUserEmail: 'carlos@flores.com', subject: 'Duda sobre llaves', message: 'Hola Admin, ¿dónde se recogen las llaves del Castillo este año?', date: new Date().toISOString(), read: false }
 ];
@@ -173,6 +205,8 @@ const STORAGE_KEYS = {
   SCORES: 'ff_scores',
   PODCASTS: 'ff_podcasts',
   FUNDACION: 'ff_fundacion',
+  PROJECTS: 'ff_projects',
+  PARTNERS: 'ff_partners',
   MESSAGES: 'ff_messages',
   VISITS: 'ff_visits'
 };
@@ -247,6 +281,13 @@ interface IDataService {
     addFundacionBlock(block: FundacionBlock): Promise<void>;
     updateFundacionBlock(block: FundacionBlock): Promise<void>;
     deleteFundacionBlock(id: string): Promise<void>;
+    getFundacionProjects(): Promise<FundacionProject[]>;
+    addFundacionProject(project: FundacionProject): Promise<void>;
+    updateFundacionProject(project: FundacionProject): Promise<void>;
+    deleteFundacionProject(id: string): Promise<void>;
+    getPartners(): Promise<Partner[]>;
+    addPartner(partner: Partner): Promise<void>;
+    deletePartner(id: string): Promise<void>;
     verifyUserEmail(id: string): Promise<void>;
     logVisit(visit: VisitLog): Promise<void>;
     getVisits(): Promise<VisitLog[]>;
@@ -354,13 +395,15 @@ class LocalService implements IDataService {
   private leaderboard: QuizResult[];
   private podcasts: Podcast[];
   private fundacionBlocks: FundacionBlock[];
+  private projects: FundacionProject[];
+  private partners: Partner[];
   private historicalEvents: HistoricalEvent[];
   private messages: ContactMessage[];
   private visits: VisitLog[];
 
   constructor() {
     this.logoUrl = this.load(STORAGE_KEYS.LOGO, DEFAULT_LOGO);
-    this.globalSettings = this.load(STORAGE_KEYS.GLOBAL_SETTINGS, { backgroundColor: '#fafaf9', uploadedBackgrounds: [] });
+    this.globalSettings = this.load(STORAGE_KEYS.GLOBAL_SETTINGS, { backgroundColor: '#fafaf9', uploadedBackgrounds: [], footerDisclaimer: DEFAULT_DISCLAIMER });
     this.users = this.load(STORAGE_KEYS.USERS, MOCK_USERS);
     this.bookings = this.load(STORAGE_KEYS.BOOKINGS, MOCK_BOOKINGS);
     this.roomDetails = this.load(STORAGE_KEYS.ROOM_DETAILS, MOCK_ROOM_DETAILS);
@@ -374,6 +417,8 @@ class LocalService implements IDataService {
     this.leaderboard = this.load(STORAGE_KEYS.SCORES, MOCK_LEADERBOARD);
     this.podcasts = this.load(STORAGE_KEYS.PODCASTS, []);
     this.fundacionBlocks = this.load(STORAGE_KEYS.FUNDACION, MOCK_FUNDACION_BLOCKS);
+    this.projects = this.load(STORAGE_KEYS.PROJECTS, MOCK_PROJECTS);
+    this.partners = this.load(STORAGE_KEYS.PARTNERS, MOCK_PARTNERS);
     this.historicalEvents = MOCK_HISTORY;
     this.messages = this.load(STORAGE_KEYS.MESSAGES, MOCK_MESSAGES);
     this.visits = this.load(STORAGE_KEYS.VISITS, MOCK_VISITS);
@@ -532,6 +577,15 @@ class LocalService implements IDataService {
   async updateFundacionBlock(block: FundacionBlock) { await this.delay(); const idx = this.fundacionBlocks.findIndex(b => b.id === block.id); if(idx !== -1) { this.fundacionBlocks[idx] = block; this.save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); } }
   async deleteFundacionBlock(id: string) { await this.delay(); this.fundacionBlocks = this.fundacionBlocks.filter(b => b.id !== id); this.save(STORAGE_KEYS.FUNDACION, this.fundacionBlocks); }
 
+  async getFundacionProjects() { await this.delay(); return this.projects; }
+  async addFundacionProject(project: FundacionProject) { await this.delay(); if(!project.id) project.id = this.generateId(); this.projects.push(project); this.save(STORAGE_KEYS.PROJECTS, this.projects); }
+  async updateFundacionProject(project: FundacionProject) { await this.delay(); const idx = this.projects.findIndex(p => p.id === project.id); if(idx !== -1) { this.projects[idx] = project; this.save(STORAGE_KEYS.PROJECTS, this.projects); } }
+  async deleteFundacionProject(id: string) { await this.delay(); this.projects = this.projects.filter(p => p.id !== id); this.save(STORAGE_KEYS.PROJECTS, this.projects); }
+
+  async getPartners() { await this.delay(); return this.partners; }
+  async addPartner(partner: Partner) { await this.delay(); if(!partner.id) partner.id = this.generateId(); this.partners.push(partner); this.save(STORAGE_KEYS.PARTNERS, this.partners); }
+  async deletePartner(id: string) { await this.delay(); this.partners = this.partners.filter(p => p.id !== id); this.save(STORAGE_KEYS.PARTNERS, this.partners); }
+
   async logVisit(visit: VisitLog) { await this.delay(); if(!visit.id) visit.id = this.generateId(); this.visits.push(visit); this.save(STORAGE_KEYS.VISITS, this.visits); }
   async getVisits() { await this.delay(); return [...this.visits]; }
   
@@ -577,7 +631,7 @@ class FirestoreDataService implements IDataService {
   }
 
   async getGlobalSettings() { 
-      return await this.getDocument<GlobalSettings>('settings', 'global', { backgroundColor: '#fafaf9', uploadedBackgrounds: [] });
+      return await this.getDocument<GlobalSettings>('settings', 'global', { backgroundColor: '#fafaf9', uploadedBackgrounds: [], footerDisclaimer: DEFAULT_DISCLAIMER });
   }
   
   async updateGlobalSettings(settings: GlobalSettings) { 
@@ -743,6 +797,15 @@ class FirestoreDataService implements IDataService {
   async addFundacionBlock(block: FundacionBlock) { await setDoc(doc(db, 'fundacion', block.id), block); }
   async updateFundacionBlock(block: FundacionBlock) { await updateDoc(doc(db, 'fundacion', block.id), block); }
   async deleteFundacionBlock(id: string) { await deleteDoc(doc(db, 'fundacion', id)); }
+
+  async getFundacionProjects() { return await this.getCollection<FundacionProject>('projects'); }
+  async addFundacionProject(project: FundacionProject) { await setDoc(doc(db, 'projects', project.id), project); }
+  async updateFundacionProject(project: FundacionProject) { await updateDoc(doc(db, 'projects', project.id), project); }
+  async deleteFundacionProject(id: string) { await deleteDoc(doc(db, 'projects', id)); }
+
+  async getPartners() { return await this.getCollection<Partner>('partners'); }
+  async addPartner(partner: Partner) { await setDoc(doc(db, 'partners', partner.id), partner); }
+  async deletePartner(id: string) { await deleteDoc(doc(db, 'partners', id)); }
 
   async logVisit(visit: VisitLog) { await addDoc(collection(db, 'visits'), visit); }
   async getVisits() { return await this.getCollection<VisitLog>('visits'); }
