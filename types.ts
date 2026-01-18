@@ -75,6 +75,14 @@ export interface Booking {
   createdAt: string;
 }
 
+export interface Milestone {
+  id: string;
+  title: string;
+  startDate: string;
+  endDate?: string;
+  description?: string;
+}
+
 export interface TreeMember {
   id: string;
   name: string;
@@ -85,6 +93,7 @@ export interface TreeMember {
   deathPlace?: string;
   description?: string;
   photoUrl?: string;
+  milestones?: Milestone[];
   
   // Relations
   fatherId?: string;
@@ -160,6 +169,13 @@ export interface Announcement {
   type?: 'GENERAL' | 'ESTANCIA';
 }
 
+export interface Bulletin {
+  id: string;
+  title: string;
+  content: string;
+  date: string;
+}
+
 export interface LosVelezContent {
   title: string;
   description: string;
@@ -200,11 +216,14 @@ export interface Question {
   imageUrl?: string; 
 }
 
+export type GameType = 'TRIVIA' | 'MEMORY' | 'DETECTIVE';
+
 export interface QuizResult {
   id?: string;
   userId: string;
   userName: string;
   score: number;
+  gameType?: GameType; // Added to distinguish games
   date: string;
 }
 

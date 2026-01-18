@@ -81,12 +81,11 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
 
   const getContext = async () => {
       try {
-          // 1. Fetch data from all sections
+          // 1. Fetch data from all sections except Estancias
           const members = await mockService.getTreeMembers();
           const posts = await mockService.getPosts();
           const velez = await mockService.getVelezContent();
           const media = await mockService.getAllMedia();
-          const bookings = await mockService.getBookings();
           const announcements = await mockService.getAnnouncements();
           const events = await mockService.getHistoricalEvents();
 
@@ -109,18 +108,13 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
           contextStr += "--- INFORMACIÓN DE LOS VÉLEZ ---\n";
           contextStr += `Descripción: ${velez.description}\nPuntos de interés: ${velez.highlights.map(h => h.title).join(', ')}\n\n`;
 
-          // 6. Estancias / Bookings
-          contextStr += "--- ESTANCIAS Y VISITAS ---\n";
-          const confirmedBookings = bookings.filter(b => b.status === 'Confirmada');
-          if (confirmedBookings.length > 0) {
-              contextStr += confirmedBookings.map(b => `Visita confirmada de ${b.userName} del ${new Date(b.startDate).toLocaleDateString()} al ${new Date(b.endDate).toLocaleDateString()}`).join('\n') + "\n\n";
-          } else {
-              contextStr += "No hay visitas confirmadas próximas.\n\n";
-          }
+          // 6. Estancias / Bookings (STRICTLY EXCLUDED)
+          // Do not fetch bookings or room details.
 
-          // 7. Announcements
+          // 7. Announcements (Filtered to exclude ESTANCIA type)
           contextStr += "--- TABLÓN DE ANUNCIOS ---\n";
-          contextStr += announcements.map(a => `Anuncio (${a.date}): ${a.title} - ${a.message}`).join('\n') + "\n\n";
+          const generalAnnouncements = announcements.filter(a => a.type !== 'ESTANCIA');
+          contextStr += generalAnnouncements.map(a => `Anuncio (${a.date}): ${a.title} - ${a.message}`).join('\n') + "\n\n";
 
           // 8. Historical Events
           contextStr += "--- HISTORIA (ESPAÑA Y VÉLEZ) ---\n";
@@ -159,6 +153,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
             - Mantén un tono formal, preciso y académico, pero evita ser excesivamente florido, poético o dramático. Sé conciso y directo.
             - Basa tus respuestas estrictamente en los datos proporcionados en el contexto (árbol genealógico, memorias, cronologías).
             - Si te preguntan por datos que no existen en el contexto, indica que existe una "laguna documental" o que "no constan registros" al respecto.
+            - **IMPORTANTE**: No tienes acceso a información sobre reservas, ocupación de habitaciones o disponibilidad de estancias. Si te preguntan por ello, indica que no es de tu competencia.
           `;
           
           const response = await ai.models.generateContent({
@@ -213,15 +208,18 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
             ${context}
             
             Instrucciones:
+            - **IMPORTANTE: El idioma debe ser ESPAÑOL DE ESPAÑA (Castellano). Usa expresiones y vocabulario típico de España.**
+            - **NO MENCIONES reservas, habitaciones ni disponibilidad de la casa.**
             - Paco tiene un tono profundo, sereno y un poco sentimental. Le gusta la historia.
             - Charo es alegre, vivaz y le encanta el cotilleo familiar y las novedades.
             - Deben mencionar datos reales del contexto (nombres, fechas, eventos) si es pertinente al tema.
             - Si el tema es "Resumen Semanal", menciona los últimos posts o anuncios.
             - Formato estricto: Solo líneas que empiecen por "Paco:" o "Charo:".
+            - NO incluyas markdown, negritas ni bloques de código. Solo texto plano.
             
             Ejemplo:
             Paco: Hola familia Flores, hoy el viento sopla fuerte en el Castillo.
-            Charo: ¡Así es Paco! Y hablando de vientos, ¿viste la foto que subió Carlos?
+            Charo: ¡Así es Paco! Y hablando de vientos, ¿viste la foto que subió Carlos? ¡Qué guapo está!
           `;
 
           const scriptResponse = await ai.models.generateContent({
@@ -233,14 +231,18 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
           
           if (!scriptText) throw new Error("No se pudo generar el guion.");
 
+          // Clean potential markdown or extra whitespace
+          let cleanScript = scriptText.replace(/```(?:json|text|markdown)?\n/g, '').replace(/```$/g, '');
+          cleanScript = cleanScript.trim();
+
           // Step 2: Generate Audio
           setPodcastStatus('Produciendo audio...');
           
           const ttsResponse = await ai.models.generateContent({
               model: 'gemini-2.5-flash-preview-tts',
-              contents: [{ parts: [{ text: scriptText }] }],
+              contents: [{ parts: [{ text: cleanScript }] }],
               config: {
-                responseModalities: [Modality.AUDIO],
+                responseModalities: ['AUDIO'],
                 speechConfig: {
                     multiSpeakerVoiceConfig: {
                       speakerVoiceConfigs: [
@@ -264,7 +266,7 @@ export const Gabinete: React.FC<GabineteProps> = ({ user }) => {
                 setAudioUrl(base64Audio);
                 setPodcastStatus('¡Episodio listo!');
             } else {
-                setPodcastStatus('Error generando audio.');
+                setPodcastStatus('Error generando audio (sin respuesta).');
             }
 
       } catch (error) {

@@ -103,13 +103,6 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
     }
   };
 
-  const toggleNewsletter = async () => {
-      if(user) {
-          await mockService.toggleNewsletterSubscription(user.id);
-          if (onUserUpdate) onUserUpdate({ ...user, newsletterSubscribed: !user.newsletterSubscribed });
-      }
-  };
-
   const handleSaveProfile = async () => {
       if (!user) return;
       await mockService.updateUser({
@@ -235,21 +228,6 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
                     />
               </label>
           </div>
-
-          {/* Newsletter Toggle */}
-          {user.role !== UserRole.VISITANTE && (
-              <div className="mt-4 px-2 flex items-center justify-between">
-                  <span className="text-xs font-bold text-zinc-400 flex items-center">
-                      <Mail className="w-3 h-3 mr-1"/> Boletín Mensual
-                  </span>
-                  <button 
-                    onClick={toggleNewsletter}
-                    className={`w-8 h-4 rounded-full p-0.5 transition-colors ${user.newsletterSubscribed ? 'bg-rose-500' : 'bg-zinc-200'}`}
-                  >
-                      <div className={`w-3 h-3 bg-white rounded-full shadow-sm transform transition-transform ${user.newsletterSubscribed ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                  </button>
-              </div>
-          )}
         </div>
 
         <nav className="flex-1 overflow-y-auto px-4 space-y-1">

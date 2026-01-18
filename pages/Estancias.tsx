@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { User, Booking, Announcement, RoomDetail, BookingStatus, UserRole, MediaType } from '../types';
 import { mockService } from '../services/mockService';
-import { Info, Plus, Edit3, Save, X, Image as ImageIcon, Upload, Loader2, Trash2, Home, Check, Calendar as CalendarIcon, Ban, UserCheck, AlertCircle, Shield } from 'lucide-react';
+import { Info, Plus, Edit3, Save, X, Image as ImageIcon, Upload, Loader2, Trash2, Home, Check, Calendar as CalendarIcon, Ban, UserCheck, AlertCircle, Shield, Clock } from 'lucide-react';
 import { parseISO, isWithinInterval, format, addDays, startOfMonth, endOfMonth, eachDayOfInterval } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { RichText } from '../components/RichText';
@@ -31,6 +31,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
 
   // Booking Request State (Standard User)
   const [isRequesting, setIsRequesting] = useState(false);
+  const [userEditingBookingId, setUserEditingBookingId] = useState<string | null>(null); // Track if user is editing an existing booking
   const [requestForm, setRequestForm] = useState({
       startDate: '',
       endDate: '',
@@ -140,7 +141,24 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
       }
   };
 
-  // --- User Booking Request ---
+  // --- User Booking Request Logic ---
+  
+  const handleOpenNewRequest = () => {
+      setUserEditingBookingId(null);
+      setRequestForm({ startDate: '', endDate: '', selectedRooms: [] });
+      setIsRequesting(true);
+  };
+
+  const handleEditOwnBooking = (booking: Booking) => {
+      setUserEditingBookingId(booking.id);
+      setRequestForm({
+          startDate: booking.startDate.split('T')[0],
+          endDate: booking.endDate.split('T')[0],
+          selectedRooms: booking.rooms
+      });
+      setIsRequesting(true);
+  };
+
   const handleToggleRequestRoom = (roomId: string) => {
       setRequestForm(prev => {
           const rooms = prev.selectedRooms.includes(roomId)
@@ -156,21 +174,46 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
           return;
       }
 
-      await mockService.addBooking({
-          id: Date.now().toString(),
-          userId: user.id,
-          userName: user.name,
-          rooms: requestForm.selectedRooms,
-          startDate: requestForm.startDate,
-          endDate: requestForm.endDate,
-          status: BookingStatus.PENDING,
-          createdAt: new Date().toISOString()
-      });
+      if (userEditingBookingId) {
+          // Update existing booking
+          const existingBooking = bookings.find(b => b.id === userEditingBookingId);
+          if (existingBooking) {
+              await mockService.updateBooking({
+                  ...existingBooking,
+                  rooms: requestForm.selectedRooms,
+                  startDate: requestForm.startDate,
+                  endDate: requestForm.endDate,
+                  // We preserve the status (or reset to Pending if you prefer strict re-approval logic)
+                  status: existingBooking.status === BookingStatus.REJECTED ? BookingStatus.PENDING : existingBooking.status 
+              });
+              alert("Reserva actualizada.");
+          }
+      } else {
+          // Create new booking
+          await mockService.addBooking({
+              id: Date.now().toString(),
+              userId: user.id,
+              userName: user.name,
+              rooms: requestForm.selectedRooms,
+              startDate: requestForm.startDate,
+              endDate: requestForm.endDate,
+              status: BookingStatus.PENDING,
+              createdAt: new Date().toISOString()
+          });
+          alert("Solicitud enviada correctamente. Queda pendiente de aprobación.");
+      }
 
       setIsRequesting(false);
+      setUserEditingBookingId(null);
       setRequestForm({ startDate: '', endDate: '', selectedRooms: [] });
       refreshData();
-      alert("Solicitud enviada correctamente. Queda pendiente de aprobación.");
+  };
+
+  const handleDeleteBooking = async (id: string) => {
+      if(window.confirm('¿Eliminar esta reserva permanentemente?')) {
+          await mockService.deleteBooking(id);
+          refreshData();
+      }
   };
 
   // --- Admin Booking Management ---
@@ -182,13 +225,6 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   const handleRejectBooking = async (id: string) => {
       if(window.confirm('¿Rechazar esta solicitud?')) {
           await mockService.updateBookingStatus(id, BookingStatus.REJECTED);
-          refreshData();
-      }
-  };
-
-  const handleDeleteBooking = async (id: string) => {
-      if(window.confirm('¿Eliminar esta reserva permanentemente?')) {
-          await mockService.deleteBooking(id);
           refreshData();
       }
   };
@@ -284,6 +320,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   });
 
   const pendingBookings = bookings.filter(b => b.status === BookingStatus.PENDING);
+  const myBookings = bookings.filter(b => b.userId === user.id).sort((a,b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime());
 
   return (
     <div className="p-6 space-y-8 relative">
@@ -322,6 +359,47 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                               <button onClick={() => openAdminModal(booking)} className="p-2 text-zinc-400 hover:bg-zinc-50 rounded-full" title="Editar"><Edit3 size={16}/></button>
                               <button onClick={() => handleApproveBooking(booking.id)} className="p-2 bg-emerald-100 text-emerald-600 hover:bg-emerald-200 rounded-full" title="Aprobar"><Check size={16}/></button>
                           </div>
+                      </div>
+                  ))}
+              </div>
+          </div>
+      )}
+
+      {/* MY BOOKINGS SECTION - Visible to everyone */}
+      {myBookings.length > 0 && (
+          <div className="bg-white p-6 rounded-[2rem] border border-zinc-100 shadow-sm">
+              <h3 className="font-serif font-bold text-zinc-800 mb-4 flex items-center">
+                  <Home className="w-5 h-5 mr-2 text-rose-500"/> Mis Reservas y Solicitudes
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {myBookings.map(booking => (
+                      <div key={booking.id} className="bg-zinc-50 p-4 rounded-xl border border-zinc-100 relative group">
+                          <div className="flex justify-between items-start mb-2">
+                              <span className={`text-[10px] px-2 py-1 rounded-full font-bold uppercase tracking-wider
+                                  ${booking.status === BookingStatus.CONFIRMED ? 'bg-emerald-100 text-emerald-700' : 
+                                    booking.status === BookingStatus.REJECTED ? 'bg-red-100 text-red-700' :
+                                    booking.status === BookingStatus.PENDING ? 'bg-amber-100 text-amber-700' : 'bg-zinc-200 text-zinc-600'}
+                              `}>
+                                  {booking.status}
+                              </span>
+                              
+                              <div className="flex gap-1">
+                                  <button onClick={() => handleEditOwnBooking(booking)} className="p-1 text-zinc-400 hover:text-zinc-800" title="Editar Solicitud">
+                                      <Edit3 size={14}/>
+                                  </button>
+                                  <button onClick={() => handleDeleteBooking(booking.id)} className="p-1 text-zinc-400 hover:text-red-500" title="Cancelar / Eliminar">
+                                      <X size={14}/>
+                                  </button>
+                              </div>
+                          </div>
+                          
+                          <p className="text-sm font-bold text-zinc-800 mb-1 flex items-center">
+                              <CalendarIcon className="w-3 h-3 mr-1 text-zinc-400"/>
+                              {new Date(booking.startDate).toLocaleDateString()} - {new Date(booking.endDate).toLocaleDateString()}
+                          </p>
+                          <p className="text-xs text-zinc-500 line-clamp-1">
+                              {booking.rooms.join(', ')}
+                          </p>
                       </div>
                   ))}
               </div>
@@ -589,7 +667,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                <h3 className="text-xl font-serif font-bold mb-2 relative z-10">Solicitar Reserva</h3>
                <p className="text-zinc-400 text-sm mb-6 relative z-10">Planifica tu próxima visita a la casa familiar.</p>
                <button 
-                 onClick={() => setIsRequesting(true)}
+                 onClick={handleOpenNewRequest}
                  className="w-full py-3 bg-white text-zinc-900 rounded-xl font-bold hover:bg-zinc-200 transition-colors flex justify-center items-center relative z-10"
                >
                  <Plus className="w-4 h-4 mr-2"/> Nueva Solicitud
@@ -615,7 +693,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
           <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="bg-white w-full max-w-lg rounded-[2.5rem] p-8 shadow-2xl animate-[fadeIn_0.3s_ease-out]">
                   <div className="flex justify-between items-center mb-6">
-                      <h3 className="text-2xl font-serif font-bold text-stone-800">Solicitud de Reserva</h3>
+                      <h3 className="text-2xl font-serif font-bold text-stone-800">{userEditingBookingId ? 'Editar Solicitud' : 'Solicitud de Reserva'}</h3>
                       <button onClick={() => setIsRequesting(false)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X size={20}/></button>
                   </div>
 
@@ -670,7 +748,7 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
                       <div className="pt-4 flex gap-3">
                           <button onClick={() => setIsRequesting(false)} className="flex-1 py-4 text-stone-500 font-bold hover:text-stone-800">Cancelar</button>
                           <button onClick={handleSubmitRequest} className="flex-1 py-4 bg-rose-600 text-white rounded-2xl font-bold shadow-lg hover:bg-rose-700 transition-colors">
-                              Enviar Solicitud
+                              {userEditingBookingId ? 'Actualizar' : 'Enviar Solicitud'}
                           </button>
                       </div>
                   </div>

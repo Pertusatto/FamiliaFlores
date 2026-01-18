@@ -2,8 +2,8 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import * as d3 from 'd3';
 import { mockService } from '../services/mockService';
-import { TreeMember, MediaItem, MediaType, HistoricalEvent, EventType, FolderCategory } from '../types';
-import { Plus, Edit2, X, Save, UserPlus, Image as ImageIcon, ZoomIn, ZoomOut, Search, Trash2, Loader2, Baby, Upload, Clock, List, GitBranch, MapPin, Calendar, FileText, Music, Video, User, Sparkles, Filter, Sprout, ChevronUp, ChevronDown, ExternalLink, Film, PlayCircle, ChevronLeft, ChevronRight, RefreshCw, Eye } from 'lucide-react';
+import { TreeMember, MediaItem, MediaType, HistoricalEvent, EventType, FolderCategory, Milestone } from '../types';
+import { Plus, Edit2, X, Save, UserPlus, Image as ImageIcon, ZoomIn, ZoomOut, Search, Trash2, Loader2, Baby, Upload, Clock, List, GitBranch, MapPin, Calendar, FileText, Music, Video, User, Sparkles, Filter, Sprout, ChevronUp, ChevronDown, ExternalLink, Film, PlayCircle, ChevronLeft, ChevronRight, RefreshCw, Eye, Users, Flag } from 'lucide-react';
 import { GoogleGenAI } from '@google/genai';
 
 interface FamilyGroup {
@@ -14,7 +14,7 @@ interface FamilyGroup {
 
 interface TimelineItem {
     year: number;
-    type: 'BIRTH' | 'DEATH' | 'EVENT';
+    type: 'BIRTH' | 'DEATH' | 'EVENT' | 'MILESTONE';
     label: string;
     description?: string;
     data?: any;
@@ -39,6 +39,7 @@ export const Genealogy: React.FC = () => {
   const [selectedChildrenForLink, setSelectedChildrenForLink] = useState<string[]>([]);
   const [isUploadingProfile, setIsUploadingProfile] = useState(false);
   const [isUploadingGallery, setIsUploadingGallery] = useState(false);
+  const [isDirectUploading, setIsDirectUploading] = useState(false); // New: Direct upload from profile
   const [isEnhancingBio, setIsEnhancingBio] = useState(false);
   
   // -- Media Gallery & Slideshow State --
@@ -70,6 +71,9 @@ export const Genealogy: React.FC = () => {
   // -- Family Forest Filter State --
   const [selectedFamilyId, setSelectedFamilyId] = useState<string>('ALL'); // 'ALL' or rootId
   const [familyGroups, setFamilyGroups] = useState<FamilyGroup[]>([]);
+
+  // -- Milestones Edit State --
+  const [tempMilestone, setTempMilestone] = useState<Partial<Milestone>>({});
 
   useEffect(() => {
     refreshData();
@@ -246,6 +250,49 @@ export const Genealogy: React.FC = () => {
       }
   };
 
+  const handleDirectUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files && e.target.files.length > 0 && selectedMemberId) {
+          setIsDirectUploading(true);
+          const files = Array.from(e.target.files) as File[];
+          try {
+              // Find or create 'Genealogía' or 'General' folder
+              const folders = await mockService.getFolders();
+              let targetFolder = folders.find(f => f.name === "Genealogía" || f.category === FolderCategory.HISTORIA);
+              if (!targetFolder && folders.length > 0) {
+                   targetFolder = folders[0]; 
+              }
+
+              for (const file of files) {
+                  const url = await mockService.uploadFile(file);
+                  let type = MediaType.PHOTO;
+                  if (file.type.startsWith('video')) type = MediaType.VIDEO;
+                  else if (file.type.startsWith('audio')) type = MediaType.AUDIO;
+                  else if (file.type.includes('pdf')) type = MediaType.DOCUMENT;
+
+                  const newItem: MediaItem = {
+                      id: Date.now().toString() + Math.random(),
+                      type,
+                      url,
+                      title: file.name,
+                      description: `Subido desde perfil de ${selectedMember?.name}`,
+                      folderId: targetFolder?.id,
+                      uploaderId: 'SYSTEM',
+                      taggedMemberIds: [selectedMemberId],
+                      tags: [selectedMember?.name || 'Familiar'],
+                      createdAt: new Date().toISOString()
+                  };
+                  await mockService.addMedia(newItem);
+              }
+              await refreshData();
+          } catch (error) {
+              console.error(error);
+              alert("Error al subir archivos.");
+          } finally {
+              setIsDirectUploading(false);
+          }
+      }
+  };
+
   const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       if (e.target.files && e.target.files.length > 0 && editForm.id) {
           setIsUploadingGallery(true);
@@ -295,6 +342,27 @@ export const Genealogy: React.FC = () => {
               setIsUploadingGallery(false);
           }
       }
+  };
+
+  // --- MILESTONES ---
+  const handleAddMilestone = () => {
+      if (!tempMilestone.title || !tempMilestone.startDate) return;
+      const newM: Milestone = {
+          id: Date.now().toString(),
+          title: tempMilestone.title,
+          startDate: tempMilestone.startDate,
+          // Ensure no undefined values are set, as Firestore will reject them
+          endDate: tempMilestone.endDate || '',
+          description: tempMilestone.description || ''
+      };
+      const currentMilestones = editForm.milestones || [];
+      setEditForm({ ...editForm, milestones: [...currentMilestones, newM] });
+      setTempMilestone({});
+  };
+
+  const handleRemoveMilestone = (id: string) => {
+      const currentMilestones = editForm.milestones || [];
+      setEditForm({ ...editForm, milestones: currentMilestones.filter(m => m.id !== id) });
   };
 
   // --- TREE VIEW LOGIC ---
@@ -423,13 +491,27 @@ export const Genealogy: React.FC = () => {
       }
   };
 
+  const getGenderColor = (gender?: string) => {
+      if (gender === 'MALE') return '#60a5fa'; // Blue
+      if (gender === 'FEMALE') return '#f472b6'; // Pink
+      return '#a1a1aa'; // Gray
+  };
+
   const renderNodeSelection = (selection: d3.Selection<any, any, any, any>) => {
       const getData = (d: any) => d.data || d; 
+      
       selection.append("rect").attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
-      .attr("fill", "white").attr("stroke", (d: any) => getData(d).id === selectedMemberId ? "#f43f5e" : "#e4e4e7").attr("stroke-width", (d: any) => getData(d).id === selectedMemberId ? 3 : 1)
+      .attr("fill", "white")
+      .attr("stroke", (d: any) => getData(d).id === selectedMemberId ? "#f43f5e" : getGenderColor(getData(d).gender)) // Use Gender Color
+      .attr("stroke-width", (d: any) => getData(d).id === selectedMemberId ? 3 : 2)
       .style("filter", "drop-shadow(0 4px 6px rgb(0 0 0 / 0.05))");
-      selection.append("circle").attr("r", 28).attr("fill", "white").attr("stroke", "#f43f5e").attr("stroke-width", 2);
+      
+      selection.append("circle").attr("r", 28).attr("fill", "white")
+      .attr("stroke", (d: any) => getGenderColor(getData(d).gender))
+      .attr("stroke-width", 2);
+      
       selection.filter((d: any) => !!getData(d).photoUrl).append("image").attr("href", (d: any) => getData(d).photoUrl).attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56).attr("clip-path", "url(#avatar-clip)");
+      
       selection.filter((d: any) => !getData(d).photoUrl).append("text").attr("dy", 6).attr("text-anchor", "middle").text((d: any) => getData(d).name.substring(0,2).toUpperCase()).style("fill", "#18181b").style("font-size", "14px").style("font-family", "serif").style("font-weight", "bold");
       selection.append("text").attr("dx", 40).attr("dy", 5).text((d: any) => getData(d).name).style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("font-weight", "bold").style("fill", "#18181b");
       selection.append("text").attr("dx", 40).attr("dy", 20).text((d: any) => {
@@ -441,14 +523,18 @@ export const Genealogy: React.FC = () => {
 
   const renderSpouseNode = (gSpouse: d3.Selection<any, any, any, any>, spouse: TreeMember) => {
       gSpouse.append("rect").attr("x", -30).attr("y", -30).attr("width", 250).attr("height", 60).attr("rx", 30)
-      .attr("fill", "white").attr("stroke", "#fb7185").attr("stroke-width", 2).style("cursor", "pointer")
+      .attr("fill", "white")
+      .attr("stroke", getGenderColor(spouse.gender))
+      .attr("stroke-width", 2).style("cursor", "pointer")
       .style("filter", "drop-shadow(0 2px 4px rgb(0 0 0 / 0.05))").on("click", (e) => { e.stopPropagation(); handleSelectMember(spouse.id); });
+      
       if (spouse.photoUrl) {
           gSpouse.append("image").attr("href", spouse.photoUrl).attr("x", -28).attr("y", -28).attr("width", 56).attr("height", 56).attr("clip-path", "url(#avatar-clip)").style("pointer-events", "none");
       } else {
-          gSpouse.append("text").attr("dy", 6).attr("text-anchor", "middle").text(spouse.name.substring(0,2).toUpperCase()).style("fill", "#be123c").style("font-size", "14px").style("font-weight", "bold").style("pointer-events", "none");
+          gSpouse.append("text").attr("dy", 6).attr("text-anchor", "middle").text(spouse.name.substring(0,2).toUpperCase()).style("fill", getGenderColor(spouse.gender)).style("font-size", "14px").style("font-weight", "bold").style("pointer-events", "none");
       }
-      gSpouse.append("text").attr("dx", 40).attr("dy", 5).text(spouse.name).style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("fill", "#881337").style("font-weight", "bold").style("pointer-events", "none");
+      
+      gSpouse.append("text").attr("dx", 40).attr("dy", 5).text(spouse.name).style("font-family", "'Lato', sans-serif").style("font-size", "14px").style("fill", "#18181b").style("font-weight", "bold").style("pointer-events", "none");
       gSpouse.append("text").attr("dx", 40).attr("dy", 20).text(() => {
           const b = formatDate(spouse.birthDate); const dd = formatDate(spouse.deathDate);
           return b ? (dd ? `${b} - ${dd}` : `n. ${b}`) : '';
@@ -459,7 +545,7 @@ export const Genealogy: React.FC = () => {
   
   const handleEditMember = (member: TreeMember) => {
       setSelectedMemberId(member.id);
-      setEditForm({ ...member });
+      setEditForm({ ...member, milestones: member.milestones || [] });
       const children = members.filter(m => m.fatherId === member.id || m.motherId === member.id);
       setSelectedChildrenForLink(children.map(c => c.id));
       setIsEditing(true);
@@ -468,7 +554,7 @@ export const Genealogy: React.FC = () => {
   // Explicit Add Member (Generic or Relative)
   const handleAddNewMember = (initialData: Partial<TreeMember> = {}) => {
     const newId = Date.now().toString();
-    setEditForm({ id: newId, ...initialData });
+    setEditForm({ id: newId, milestones: [], ...initialData });
     // If we have a selected member, we could infer relationships, but for now we keep it clean or use initialData
     setSelectedChildrenForLink([]);
     setEditorMedia([]);
@@ -479,7 +565,7 @@ export const Genealogy: React.FC = () => {
   // Explicit New Tree (Clear all context)
   const handleNewTree = () => {
       const newId = Date.now().toString();
-      setEditForm({ id: newId }); // No parents, no spouses pre-filled
+      setEditForm({ id: newId, milestones: [] }); // No parents, no spouses pre-filled
       setSelectedChildrenForLink([]);
       setEditorMedia([]);
       setSelectedMemberId(null);
@@ -526,10 +612,24 @@ export const Genealogy: React.FC = () => {
   const renderTimeline = () => {
       let timelineItems: TimelineItem[] = [];
       
-      // 1. Family Events
+      // 1. Family Events (Birth, Death, Milestones)
       members.forEach(m => {
           if(m.birthDate) timelineItems.push({ year: parseInt(m.birthDate.split('-')[0]), type: 'BIRTH', label: `Nacimiento de ${m.name}`, description: m.birthPlace, data: m });
           if(m.deathDate) timelineItems.push({ year: parseInt(m.deathDate.split('-')[0]), type: 'DEATH', label: `Fallecimiento de ${m.name}`, description: m.deathPlace, data: m });
+          
+          if(m.milestones) {
+              m.milestones.forEach(milestone => {
+                  if(milestone.startDate) {
+                      timelineItems.push({ 
+                          year: parseInt(milestone.startDate.split('-')[0]), 
+                          type: 'MILESTONE', 
+                          label: `${milestone.title} (${m.name})`, 
+                          description: milestone.description, 
+                          data: m 
+                      });
+                  }
+              });
+          }
       });
 
       // 2. Historical Events
@@ -577,10 +677,16 @@ export const Genealogy: React.FC = () => {
                               </div>
                               <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] bg-white p-4 rounded-xl border border-zinc-100 shadow-sm">
                                   <div className="flex items-center justify-between mb-1">
-                                      <h4 className={`font-bold text-sm ${item.type === 'DEATH' ? 'text-zinc-500' : item.type === 'EVENT' ? 'text-amber-600' : 'text-rose-600'}`}>{item.label}</h4>
+                                      <h4 className={`font-bold text-sm ${
+                                          item.type === 'DEATH' ? 'text-zinc-500' : 
+                                          item.type === 'EVENT' ? 'text-amber-600' : 
+                                          item.type === 'MILESTONE' ? 'text-blue-600' : 'text-rose-600'
+                                      }`}>{item.label}</h4>
+                                      
                                       {item.type === 'BIRTH' && <Baby size={14} className="text-rose-300"/>}
                                       {item.type === 'DEATH' && <Clock size={14} className="text-zinc-300"/>}
                                       {item.type === 'EVENT' && <MapPin size={14} className="text-amber-300"/>}
+                                      {item.type === 'MILESTONE' && <Flag size={14} className="text-blue-300"/>}
                                   </div>
                                   <p className="text-xs text-zinc-500">{item.description}</p>
                               </div>
@@ -897,6 +1003,53 @@ export const Genealogy: React.FC = () => {
                             />
                         </div>
 
+                        {/* Milestones Editor */}
+                        <div className="pt-4 border-t border-zinc-100">
+                            <h4 className="font-bold text-zinc-800 mb-3 text-sm flex items-center"><Flag size={14} className="mr-1"/> Hitos de Vida</h4>
+                            
+                            <div className="space-y-2 mb-4">
+                                {editForm.milestones && editForm.milestones.length > 0 ? (
+                                    editForm.milestones.map((m, idx) => (
+                                        <div key={m.id || idx} className="flex justify-between items-center bg-blue-50 p-2 rounded-lg border border-blue-100">
+                                            <div>
+                                                <span className="text-xs font-bold text-blue-800 block">{m.title}</span>
+                                                <span className="text-[10px] text-blue-600">{m.startDate} {m.endDate ? `- ${m.endDate}` : ''}</span>
+                                            </div>
+                                            <button onClick={() => handleRemoveMilestone(m.id)} className="text-blue-400 hover:text-red-500"><X size={14}/></button>
+                                        </div>
+                                    ))
+                                ) : (
+                                    <p className="text-xs text-zinc-400 italic">Sin hitos registrados.</p>
+                                )}
+                            </div>
+
+                            <div className="bg-zinc-50 p-3 rounded-lg border border-zinc-100 space-y-2">
+                                <input 
+                                    className="w-full p-2 text-xs border rounded bg-white" 
+                                    placeholder="Título (Ej. Graduación, Boda...)"
+                                    value={tempMilestone.title || ''}
+                                    onChange={e => setTempMilestone({...tempMilestone, title: e.target.value})}
+                                />
+                                <div className="grid grid-cols-2 gap-2">
+                                    <input type="date" className="w-full p-2 text-xs border rounded bg-white" value={tempMilestone.startDate || ''} onChange={e => setTempMilestone({...tempMilestone, startDate: e.target.value})}/>
+                                    <input type="date" className="w-full p-2 text-xs border rounded bg-white" value={tempMilestone.endDate || ''} onChange={e => setTempMilestone({...tempMilestone, endDate: e.target.value})}/>
+                                </div>
+                                <input 
+                                    className="w-full p-2 text-xs border rounded bg-white" 
+                                    placeholder="Descripción corta"
+                                    value={tempMilestone.description || ''}
+                                    onChange={e => setTempMilestone({...tempMilestone, description: e.target.value})}
+                                />
+                                <button 
+                                    onClick={handleAddMilestone}
+                                    disabled={!tempMilestone.title || !tempMilestone.startDate}
+                                    className="w-full py-1 bg-blue-600 text-white text-xs font-bold rounded hover:bg-blue-700 disabled:opacity-50"
+                                >
+                                    Añadir Hito
+                                </button>
+                            </div>
+                        </div>
+
                         {/* Relations */}
                         <div className="pt-4 border-t border-zinc-100">
                             <h4 className="font-bold text-zinc-800 mb-3 text-sm">Relaciones Familiares (Conectar Árboles)</h4>
@@ -966,116 +1119,171 @@ export const Genealogy: React.FC = () => {
                 </div>
             )}
 
-            {/* Member Details Overlay (When Selected) */}
+            {/* Member Details Overlay (Mobile Optimized) */}
             {!isEditing && selectedMember && (
-                <div className="absolute top-0 right-0 h-full w-full sm:w-[450px] bg-white shadow-2xl border-l border-zinc-100 flex flex-col z-20 animate-[slideIn_0.3s_ease-out] overflow-hidden">
-                    {/* Header Image & Actions */}
-                    <div className="relative h-64 shrink-0">
-                        <div className="absolute inset-0 bg-zinc-900">
-                            {selectedMember.photoUrl ? (
-                                <img src={selectedMember.photoUrl} className="w-full h-full object-cover opacity-80"/>
-                            ) : (
-                                <div className="w-full h-full flex items-center justify-center text-zinc-600 bg-zinc-200"><User size={64} className="opacity-20"/></div>
-                            )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent"></div>
-                        </div>
+                <div className="fixed inset-0 z-50 bg-white sm:static sm:z-auto sm:inset-auto sm:absolute sm:top-0 sm:right-0 sm:h-full sm:w-[450px] shadow-2xl border-l border-zinc-100 flex flex-col animate-[slideIn_0.3s_ease-out]">
+                    {/* Header Background */}
+                    <div className="relative h-40 sm:h-48 shrink-0 overflow-hidden">
+                        {selectedMember.photoUrl ? (
+                            <img src={selectedMember.photoUrl} className="w-full h-full object-cover blur-sm opacity-50 scale-110"/>
+                        ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-rose-100 to-orange-100"/>
+                        )}
+                        <div className="absolute inset-0 bg-black/10"/>
                         
-                        <button onClick={() => setSelectedMemberId(null)} className="absolute top-4 right-4 bg-black/30 backdrop-blur text-white p-2 rounded-full hover:bg-black/50 transition-colors"><X size={20}/></button>
-                        <button onClick={() => handleEditMember(selectedMember)} className="absolute top-4 left-4 bg-white/90 backdrop-blur text-zinc-900 p-2 rounded-full hover:bg-white transition-colors shadow-lg"><Edit2 size={18}/></button>
-
-                        <div className="absolute bottom-6 left-6 right-6">
-                            <h3 className="text-3xl font-serif font-bold text-white mb-1 shadow-black drop-shadow-md">{selectedMember.name}</h3>
-                            <div className="flex items-center text-white/80 text-sm font-bold">
-                                {selectedMember.birthDate ? (
-                                    <span>{new Date(selectedMember.birthDate).getFullYear()}</span>
-                                ) : '?'} 
-                                <span className="mx-2 opacity-50">-</span>
-                                {selectedMember.deathDate ? (
-                                    <span>{new Date(selectedMember.deathDate).getFullYear()}</span>
-                                ) : 'Presente'}
-                            </div>
+                        {/* Top Controls */}
+                        <div className="absolute top-0 left-0 w-full p-4 flex justify-between items-start z-10">
+                             <button onClick={() => handleEditMember(selectedMember)} className="bg-white/90 backdrop-blur text-zinc-900 p-2.5 rounded-full hover:bg-white shadow-sm"><Edit2 size={18}/></button>
+                             <button onClick={() => setSelectedMemberId(null)} className="bg-black/30 backdrop-blur text-white p-2.5 rounded-full hover:bg-black/50"><X size={20}/></button>
                         </div>
                     </div>
-                    
-                    <div className="flex-1 overflow-y-auto p-6 space-y-8 bg-white">
-                        
-                        {/* Vital Stats Row */}
-                        <div className="flex gap-4">
-                            <div className="flex-1 bg-zinc-50 p-4 rounded-2xl border border-zinc-100">
-                                <span className="block text-[10px] uppercase font-bold text-zinc-400 mb-1 flex items-center"><Baby size={10} className="mr-1"/> Nacimiento</span>
-                                <div className="font-bold text-zinc-800 text-sm">{formatDate(selectedMember.birthDate) || '-'}</div>
-                                <div className="text-xs text-zinc-500 truncate">{selectedMember.birthPlace || '-'}</div>
+
+                    {/* Content Body with Negative Margin */}
+                    <div className="flex-1 bg-white relative -mt-6 rounded-t-[2rem] overflow-hidden flex flex-col shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)]">
+                        <div className="flex-1 overflow-y-auto px-6 pt-0 pb-6">
+                            
+                            {/* Name & Avatar (Reordered for visibility) */}
+                            <div className="flex flex-col items-center pt-6 mb-6 relative z-10">
+                                <h3 className="text-2xl sm:text-3xl font-serif font-bold text-zinc-900 text-center leading-tight mb-4 px-2">
+                                    {selectedMember.name}
+                                </h3>
+                                
+                                <div className="w-40 h-40 rounded-full p-1.5 bg-white shadow-xl mb-4 border border-zinc-100">
+                                    {selectedMember.photoUrl ? (
+                                        <img src={selectedMember.photoUrl} className="w-full h-full rounded-full object-cover"/>
+                                    ) : (
+                                        <div className="w-full h-full rounded-full bg-zinc-100 flex items-center justify-center text-zinc-300">
+                                            <User size={64}/>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="flex items-center gap-2 text-sm font-bold text-rose-500 bg-rose-50 px-4 py-1.5 rounded-full">
+                                    {selectedMember.birthDate ? new Date(selectedMember.birthDate).getFullYear() : '?'} 
+                                    <span>—</span>
+                                    {selectedMember.deathDate ? new Date(selectedMember.deathDate).getFullYear() : 'Presente'}
+                                </div>
                             </div>
-                            {selectedMember.deathDate && (
-                                <div className="flex-1 bg-zinc-50 p-4 rounded-2xl border border-zinc-100">
-                                    <span className="block text-[10px] uppercase font-bold text-zinc-400 mb-1 flex items-center"><Clock size={10} className="mr-1"/> Defunción</span>
-                                    <div className="font-bold text-zinc-800 text-sm">{formatDate(selectedMember.deathDate)}</div>
-                                    <div className="text-xs text-zinc-500 truncate">{selectedMember.deathPlace || '-'}</div>
-                                </div>
-                            )}
-                        </div>
 
-                        {/* Media Launchers */}
-                        <div className="grid grid-cols-2 gap-3">
-                            <button 
-                                onClick={() => setIsGalleryOpen(true)}
-                                className="bg-gradient-to-r from-rose-50 to-orange-50 hover:from-rose-100 hover:to-orange-100 border border-rose-100 p-4 rounded-2xl flex flex-col items-center justify-center transition-all group shadow-sm hover:shadow-md text-center"
-                            >
-                                <div className="bg-white p-2 rounded-full shadow-sm text-rose-500 mb-2 group-hover:scale-110 transition-transform">
-                                    <ImageIcon size={20}/>
-                                </div>
-                                <span className="font-bold text-zinc-800 text-xs">Recuerdos</span>
-                                <span className="text-[10px] text-zinc-500">{selectedMemberMedia.length} archivos</span>
-                            </button>
-
-                            <button 
-                                onClick={handleStartSlideshow}
-                                className="bg-zinc-900 hover:bg-black text-white p-4 rounded-2xl flex flex-col items-center justify-center transition-all group shadow-sm hover:shadow-md text-center"
-                            >
-                                <div className="bg-white/20 p-2 rounded-full shadow-sm text-white mb-2 group-hover:scale-110 transition-transform">
-                                    <PlayCircle size={20}/>
-                                </div>
-                                <span className="font-bold text-xs">Ver Presentación</span>
-                                <span className="text-[10px] text-zinc-400">Modo Cine</span>
-                            </button>
-                        </div>
-
-                        {/* Biography */}
-                        <div>
-                            <h4 className="font-serif font-bold text-lg text-zinc-800 mb-3 flex items-center">
-                                <span className="w-1 h-6 bg-zinc-900 mr-3 rounded-full"></span>Biografía
-                            </h4>
-                            <div className="prose prose-sm prose-zinc text-zinc-600 leading-relaxed font-serif">
-                                {selectedMember.description ? (
-                                    <p className="whitespace-pre-wrap">{selectedMember.description}</p>
-                                ) : (
-                                    <p className="italic text-zinc-400">Sin biografía registrada.</p>
-                                )}
+                            {/* Quick Actions (Media & Upload) */}
+                            <div className="grid grid-cols-3 gap-3 mb-8">
+                                <button onClick={() => setIsGalleryOpen(true)} className="flex flex-col items-center justify-center gap-2 p-3 bg-zinc-50 rounded-2xl hover:bg-zinc-100 transition-colors">
+                                    <div className="w-10 h-10 bg-white rounded-full shadow-sm flex items-center justify-center text-rose-500">
+                                        <ImageIcon size={20}/>
+                                    </div>
+                                    <span className="text-[10px] font-bold uppercase text-zinc-500">Galería</span>
+                                </button>
+                                <button onClick={handleStartSlideshow} className="flex flex-col items-center justify-center gap-2 p-3 bg-zinc-50 rounded-2xl hover:bg-zinc-100 transition-colors">
+                                    <div className="w-10 h-10 bg-white rounded-full shadow-sm flex items-center justify-center text-rose-500">
+                                        <PlayCircle size={20}/>
+                                    </div>
+                                    <span className="text-[10px] font-bold uppercase text-zinc-500">Cine</span>
+                                </button>
+                                <label className="flex flex-col items-center justify-center gap-2 p-3 bg-zinc-50 rounded-2xl hover:bg-zinc-100 transition-colors cursor-pointer relative">
+                                    <div className="w-10 h-10 bg-zinc-900 rounded-full shadow-sm flex items-center justify-center text-white">
+                                        {isDirectUploading ? <Loader2 size={20} className="animate-spin"/> : <Upload size={20}/>}
+                                    </div>
+                                    <span className="text-[10px] font-bold uppercase text-zinc-500">Subir</span>
+                                    <input type="file" multiple className="hidden" accept="image/*,video/*,application/pdf" onChange={handleDirectUpload} disabled={isDirectUploading}/>
+                                </label>
                             </div>
-                        </div>
 
-                        {/* Relations Summary */}
-                        <div className="pt-6 border-t border-zinc-100">
-                            <h4 className="font-bold text-xs text-zinc-400 uppercase tracking-widest mb-4">Relaciones</h4>
-                            {selectedMember.spouseId && (
-                                <div className="mb-4 flex items-center p-3 bg-zinc-50 rounded-xl cursor-pointer hover:bg-zinc-100" onClick={() => handleSelectMember(selectedMember.spouseId!)}>
-                                    <div className="w-8 h-8 rounded-full bg-rose-200 flex items-center justify-center text-rose-700 font-bold text-xs mr-3">C</div>
-                                    <div>
-                                        <span className="text-xs font-bold text-zinc-500 block">Cónyuge</span>
-                                        <span className="text-sm font-bold text-zinc-800">{members.find(m => m.id === selectedMember.spouseId)?.name}</span>
+                            {/* Milestones List */}
+                            {selectedMember.milestones && selectedMember.milestones.length > 0 && (
+                                <div className="mb-8">
+                                    <h4 className="font-bold text-xs text-zinc-400 uppercase tracking-widest mb-4 flex items-center">
+                                        <Flag size={14} className="mr-2"/> Hitos Importantes
+                                    </h4>
+                                    <div className="space-y-3">
+                                        {selectedMember.milestones.map((m, idx) => (
+                                            <div key={idx} className="flex gap-4">
+                                                <div className="flex flex-col items-center">
+                                                    <div className="w-2 h-2 rounded-full bg-blue-400 mt-1.5"/>
+                                                    <div className="w-0.5 h-full bg-blue-100 mt-1"/>
+                                                </div>
+                                                <div className="pb-4">
+                                                    <span className="text-xs font-bold text-blue-600 block">{m.startDate ? new Date(m.startDate).getFullYear() : ''}</span>
+                                                    <span className="text-sm font-bold text-zinc-800 block">{m.title}</span>
+                                                    {m.description && <p className="text-xs text-zinc-500 mt-1">{m.description}</p>}
+                                                </div>
+                                            </div>
+                                        ))}
                                     </div>
                                 </div>
                             )}
-                            
-                            <div className="grid grid-cols-2 gap-2 mt-4">
-                                <button onClick={() => handleAddNewMember({ fatherId: selectedMember.id, gender: 'MALE' })} className="py-3 bg-white border border-zinc-200 hover:border-zinc-300 rounded-xl text-xs font-bold text-zinc-600 flex flex-col items-center justify-center gap-1 shadow-sm hover:shadow-md transition-all">
-                                    <div className="bg-blue-50 p-1.5 rounded-full text-blue-500 mb-1"><Baby size={14}/></div>
-                                    Añadir Hijo
-                                </button>
-                                <button onClick={() => handleAddNewMember({ fatherId: selectedMember.id, gender: 'FEMALE' })} className="py-3 bg-white border border-zinc-200 hover:border-zinc-300 rounded-xl text-xs font-bold text-zinc-600 flex flex-col items-center justify-center gap-1 shadow-sm hover:shadow-md transition-all">
-                                    <div className="bg-rose-50 p-1.5 rounded-full text-rose-500 mb-1"><Baby size={14}/></div>
-                                    Añadir Hija
-                                </button>
+
+                            {/* Stats */}
+                            <div className="bg-zinc-50 rounded-2xl p-5 border border-zinc-100 mb-8 space-y-4">
+                                <div className="flex items-start gap-4">
+                                    <div className="bg-white p-2 rounded-lg text-rose-300"><Baby size={18}/></div>
+                                    <div>
+                                        <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Nacimiento</span>
+                                        <span className="text-zinc-800 font-bold block">{formatDate(selectedMember.birthDate) || 'Desconocida'}</span>
+                                        <span className="text-zinc-500 text-sm block">{selectedMember.birthPlace || 'Lugar desconocido'}</span>
+                                    </div>
+                                </div>
+                                {selectedMember.deathDate && (
+                                    <>
+                                        <div className="h-px bg-zinc-200 w-full"/>
+                                        <div className="flex items-start gap-4">
+                                            <div className="bg-white p-2 rounded-lg text-zinc-400"><Clock size={18}/></div>
+                                            <div>
+                                                <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Defunción</span>
+                                                <span className="text-zinc-800 font-bold block">{formatDate(selectedMember.deathDate)}</span>
+                                                <span className="text-zinc-500 text-sm block">{selectedMember.deathPlace || 'Lugar desconocido'}</span>
+                                            </div>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+
+                            {/* Bio */}
+                            <div className="mb-8">
+                                <h4 className="font-serif font-bold text-lg text-zinc-900 mb-3 flex items-center">
+                                    <FileText size={18} className="mr-2 text-rose-500"/> Biografía
+                                </h4>
+                                <div className="prose prose-sm prose-zinc text-zinc-600 leading-relaxed">
+                                    {selectedMember.description ? (
+                                        <p className="whitespace-pre-wrap">{selectedMember.description}</p>
+                                    ) : (
+                                        <p className="italic text-zinc-400">Sin biografía registrada. Usa el botón de editar para añadir una.</p>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Relations */}
+                            <div>
+                                <h4 className="font-bold text-xs text-zinc-400 uppercase tracking-widest mb-4 flex items-center">
+                                    <Users size={14} className="mr-2"/> Círculo Cercano
+                                </h4>
+                                <div className="space-y-2">
+                                    {/* Spouse */}
+                                    {selectedMember.spouseId && (
+                                        <div 
+                                            onClick={() => handleSelectMember(selectedMember.spouseId!)}
+                                            className="flex items-center p-3 bg-white border border-zinc-100 rounded-xl shadow-sm cursor-pointer active:scale-95 transition-transform"
+                                        >
+                                            <div className="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center text-rose-600 font-bold text-xs mr-3">
+                                                C
+                                            </div>
+                                            <div className="flex-1">
+                                                <span className="text-sm font-bold text-zinc-900 block">{members.find(m => m.id === selectedMember.spouseId)?.name}</span>
+                                                <span className="text-xs text-zinc-500">Cónyuge</span>
+                                            </div>
+                                            <ChevronRight size={16} className="text-zinc-300"/>
+                                        </div>
+                                    )}
+                                    
+                                    {/* Children Buttons */}
+                                    <div className="grid grid-cols-2 gap-3 mt-4">
+                                        <button onClick={() => handleAddNewMember({ [selectedMember.gender === 'FEMALE' ? 'motherId' : 'fatherId']: selectedMember.id, gender: 'MALE' })} className="p-3 bg-blue-50 border border-blue-100 rounded-xl text-blue-700 text-xs font-bold flex items-center justify-center hover:bg-blue-100 transition-colors">
+                                            <Plus size={14} className="mr-1"/> Hijo
+                                        </button>
+                                        <button onClick={() => handleAddNewMember({ [selectedMember.gender === 'FEMALE' ? 'motherId' : 'fatherId']: selectedMember.id, gender: 'FEMALE' })} className="p-3 bg-rose-50 border border-rose-100 rounded-xl text-rose-700 text-xs font-bold flex items-center justify-center hover:bg-rose-100 transition-colors">
+                                            <Plus size={14} className="mr-1"/> Hija
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>

@@ -1,8 +1,8 @@
 
-import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FundacionProject, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail, RoomMedia, VisitLog, GlobalSettings, Partner } from '../types';
+import { User, UserRole, UserStatus, Booking, RoomType, BookingStatus, TreeMember, Announcement, MediaItem, MediaFolder, MediaType, LosVelezContent, Post, QuizResult, Podcast, FundacionBlock, FundacionProject, FolderCategory, HistoricalEvent, EventType, Comment, ContactMessage, RoomDetail, RoomMedia, VisitLog, GlobalSettings, Partner, Bulletin } from '../types';
 import { db, storage } from '../firebase';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, getDoc, addDoc, query, where, orderBy, limit, getCountFromServer } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { ref, uploadBytes, getDownloadURL, uploadBytesResumable } from 'firebase/storage';
 
 const ENABLE_FIRESTORE = true;
 
@@ -27,6 +27,11 @@ const MOCK_VISITS: VisitLog[] = [
 const MOCK_ANNOUNCEMENTS: Announcement[] = [
   { id: '1', title: 'Reunión Anual 2024', message: 'La reunión será en agosto en la finca principal. Detalles aquí: https://maps.google.com', date: '2023-12-01', type: 'GENERAL' },
   { id: '2', title: 'Mantenimiento Piscina', message: 'La piscina estará cerrada por obras la próxima semana.', date: '2024-01-15', type: 'ESTANCIA' },
+];
+
+const MOCK_BULLETINS: Bulletin[] = [
+    { id: 'b1', title: 'Resumen Enero 2024', content: 'Este mes hemos avanzado en la digitalización del archivo y la poda de los almendros.', date: '2024-01-31' },
+    { id: 'b2', title: 'Resumen Febrero 2024', content: 'Se ha completado la reforma del tejado en el anexo sur.', date: '2024-02-28' }
 ];
 
 const MOCK_BOOKINGS: Booking[] = [
@@ -130,8 +135,8 @@ const MOCK_POSTS: Post[] = [
 ];
 
 const MOCK_LEADERBOARD: QuizResult[] = [
-    { id: 'q1', userId: '2', userName: 'Carlos Flores', score: 8, date: new Date().toISOString() },
-    { id: 'q2', userId: '1', userName: 'Admin Flores', score: 10, date: new Date().toISOString() }
+    { id: 'q1', userId: '2', userName: 'Carlos Flores', score: 8, gameType: 'TRIVIA', date: new Date().toISOString() },
+    { id: 'q2', userId: '1', userName: 'Admin Flores', score: 10, gameType: 'TRIVIA', date: new Date().toISOString() }
 ];
 
 const MOCK_FUNDACION_BLOCKS: FundacionBlock[] = [
@@ -198,6 +203,7 @@ const STORAGE_KEYS = {
   ESTANCIAS_INFO: 'ff_estancias_info',
   TREE: 'ff_tree',
   ANNOUNCEMENTS: 'ff_announcements',
+  BULLETINS: 'ff_bulletins',
   FOLDERS: 'ff_folders',
   MEDIA: 'ff_media',
   VELEZ: 'ff_velez',
@@ -213,7 +219,7 @@ const STORAGE_KEYS = {
 
 // --- DATA SERVICE INTERFACE ---
 interface IDataService {
-    uploadFile(file: File): Promise<string>;
+    uploadFile(file: File, onProgress?: (progress: number) => void): Promise<string>;
     getLogoUrl(): Promise<string>;
     updateLogoUrl(url: string): Promise<void>;
     getGlobalSettings(): Promise<GlobalSettings>;
@@ -237,6 +243,10 @@ interface IDataService {
     addAnnouncement(ann: Announcement): Promise<void>;
     updateAnnouncement(id: string, message: string, title: string): Promise<void>;
     deleteAnnouncement(id: string): Promise<void>;
+    getBulletins(): Promise<Bulletin[]>;
+    addBulletin(bulletin: Bulletin): Promise<void>;
+    updateBulletin(bulletin: Bulletin): Promise<void>;
+    deleteBulletin(id: string): Promise<void>;
     getBookings(): Promise<Booking[]>;
     addBooking(booking: Booking): Promise<void>;
     updateBookingStatus(id: string, status: BookingStatus): Promise<void>;
@@ -378,6 +388,11 @@ function buildHierarchy(members: TreeMember[], direction: 'DESCENDANTS' | 'ANCES
     };
 }
 
+// Helper to sanitize objects for Firestore (removes undefined)
+const sanitize = (obj: any): any => {
+    return JSON.parse(JSON.stringify(obj));
+};
+
 // --- LOCAL STORAGE IMPLEMENTATION ---
 class LocalService implements IDataService {
   private logoUrl: string;
@@ -388,6 +403,7 @@ class LocalService implements IDataService {
   private estanciasInfo: string;
   private treeMembers: TreeMember[];
   private announcements: Announcement[];
+  private bulletins: Bulletin[];
   private folders: MediaFolder[];
   private media: MediaItem[];
   private velezContent: LosVelezContent;
@@ -410,6 +426,7 @@ class LocalService implements IDataService {
     this.estanciasInfo = this.load(STORAGE_KEYS.ESTANCIAS_INFO, 'Normas de la casa y detalles de convivencia.');
     this.treeMembers = this.load(STORAGE_KEYS.TREE, MOCK_TREE_MEMBERS);
     this.announcements = this.load(STORAGE_KEYS.ANNOUNCEMENTS, MOCK_ANNOUNCEMENTS);
+    this.bulletins = this.load(STORAGE_KEYS.BULLETINS, MOCK_BULLETINS);
     this.folders = this.load(STORAGE_KEYS.FOLDERS, MOCK_FOLDERS);
     this.media = this.load(STORAGE_KEYS.MEDIA, MOCK_MEDIA);
     this.velezContent = this.load(STORAGE_KEYS.VELEZ, INITIAL_VELEZ_CONTENT);
@@ -447,11 +464,22 @@ class LocalService implements IDataService {
   private delay(ms = 100) { return new Promise(resolve => setTimeout(resolve, ms)); }
   private generateId(): string { return Date.now().toString(36) + Math.random().toString(36).substr(2); }
 
-  async uploadFile(file: File): Promise<string> {
-      await this.delay(500); 
+  async uploadFile(file: File, onProgress?: (progress: number) => void): Promise<string> {
+      // SAFEGUARD: LocalStorage has a 5MB limit. Converting large files to Base64 crashes the browser.
+      if (file.size > 5 * 1024 * 1024) { // 5MB Limit
+          throw new Error("El modo Demo (Local) solo permite archivos menores a 5MB. Conecte Firebase para subir archivos grandes (hasta 60GB).");
+      }
+
+      if(onProgress) onProgress(10);
+      await this.delay(300);
+      if(onProgress) onProgress(50); 
+
       return new Promise((resolve, reject) => {
           const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
+          reader.onload = () => {
+              if(onProgress) onProgress(100);
+              resolve(reader.result as string);
+          };
           reader.onerror = (error) => reject(error);
           reader.readAsDataURL(file);
       });
@@ -514,6 +542,11 @@ class LocalService implements IDataService {
   async addAnnouncement(ann: Announcement) { await this.delay(); if(!ann.id) ann.id = this.generateId(); this.announcements.unshift(ann); this.save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements); }
   async updateAnnouncement(id: string, message: string, title: string) { await this.delay(); const a = this.announcements.find(x => x.id === id); if(a) { a.message = message; a.title = title; this.save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements); } }
   async deleteAnnouncement(id: string) { await this.delay(); this.announcements = this.announcements.filter(a => a.id !== id); this.save(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements); }
+
+  async getBulletins() { await this.delay(); return [...this.bulletins].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()); }
+  async addBulletin(bulletin: Bulletin) { await this.delay(); if(!bulletin.id) bulletin.id = this.generateId(); this.bulletins.unshift(bulletin); this.save(STORAGE_KEYS.BULLETINS, this.bulletins); }
+  async updateBulletin(bulletin: Bulletin) { await this.delay(); const idx = this.bulletins.findIndex(b => b.id === bulletin.id); if(idx !== -1) { this.bulletins[idx] = bulletin; this.save(STORAGE_KEYS.BULLETINS, this.bulletins); } }
+  async deleteBulletin(id: string) { await this.delay(); this.bulletins = this.bulletins.filter(b => b.id !== id); this.save(STORAGE_KEYS.BULLETINS, this.bulletins); }
 
   async getBookings() { await this.delay(); return [...this.bookings]; }
   async addBooking(booking: Booking) { await this.delay(); if(!booking.id) booking.id = this.generateId(); this.bookings.push(booking); this.save(STORAGE_KEYS.BOOKINGS, this.bookings); }
@@ -603,7 +636,7 @@ class FirestoreDataService implements IDataService {
   
   private async getCollection<T>(collectionName: string): Promise<T[]> {
     const querySnapshot = await getDocs(collection(db, collectionName));
-    return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as T));
+    return querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as T));
   }
 
   private async getDocument<T>(collectionName: string, docId: string, defaultValue: T): Promise<T> {
@@ -615,10 +648,28 @@ class FirestoreDataService implements IDataService {
     return defaultValue;
   }
 
-  async uploadFile(file: File): Promise<string> {
+  async uploadFile(file: File, onProgress?: (progress: number) => void): Promise<string> {
       const storageRef = ref(storage, `uploads/${Date.now()}_${file.name}`);
-      const snapshot = await uploadBytes(storageRef, file);
-      return await getDownloadURL(snapshot.ref);
+      
+      // Use uploadBytesResumable instead of uploadBytes for better handling of larger files and potential interruptions
+      const uploadTask = uploadBytesResumable(storageRef, file);
+      
+      return new Promise((resolve, reject) => {
+          uploadTask.on('state_changed',
+              (snapshot) => {
+                  const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
+                  if (onProgress) onProgress(progress);
+              },
+              (error) => {
+                  console.error("Upload failed:", error);
+                  reject(error);
+              },
+              async () => {
+                  const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+                  resolve(downloadURL);
+              }
+          );
+      });
   }
 
   async getLogoUrl() { 
@@ -688,6 +739,23 @@ class FirestoreDataService implements IDataService {
   async updateAnnouncement(id: string, message: string, title: string) { await updateDoc(doc(db, 'announcements', id), { message, title }); }
   async deleteAnnouncement(id: string) { await deleteDoc(doc(db, 'announcements', id)); }
 
+  async getBulletins() { 
+      const items = await this.getCollection<Bulletin>('bulletins');
+      return items.sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }
+  
+  async addBulletin(bulletin: Bulletin) { 
+      const payload = sanitize(bulletin);
+      await setDoc(doc(db, 'bulletins', bulletin.id), payload); 
+  }
+  
+  async updateBulletin(bulletin: Bulletin) { 
+      const payload = sanitize(bulletin);
+      await updateDoc(doc(db, 'bulletins', bulletin.id), payload); 
+  }
+  
+  async deleteBulletin(id: string) { await deleteDoc(doc(db, 'bulletins', id)); }
+
   async getBookings() { return await this.getCollection<Booking>('bookings'); }
   async addBooking(booking: Booking) { await setDoc(doc(db, 'bookings', booking.id), booking); }
   async updateBookingStatus(id: string, status: BookingStatus) { await updateDoc(doc(db, 'bookings', id), { status }); }
@@ -730,7 +798,7 @@ class FirestoreDataService implements IDataService {
       if (folderId) {
           const q = query(collection(db, 'media'), where('folderId', '==', folderId));
           const querySnapshot = await getDocs(q);
-          return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as MediaItem));
+          return querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as MediaItem));
       }
       return await this.getCollection<MediaItem>('media');
   }
