@@ -4,6 +4,7 @@ import { User, UserRole, FundacionBlock, FundacionFile, Partner, FundacionProjec
 import { mockService } from '../services/mockService';
 import { Edit2, Trash2, Plus, Save, X, Image as ImageIcon, FileText, Paperclip, Layout, Upload, Handshake, Link as LinkIcon, Loader2, PenTool, Globe, Calendar, Filter } from 'lucide-react';
 import { RichText } from '../components/RichText';
+import { ShareButton } from '../components/ShareButton';
 
 interface FundacionProps {
   user: User;
@@ -44,18 +45,27 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
   }, []);
 
   const refreshData = async () => {
-    const blocksData = await mockService.getFundacionBlocks();
-    const partnersData = await mockService.getPartners();
-    const projectsData = await mockService.getFundacionProjects();
-    setBlocks(blocksData);
-    setPartners(partnersData);
-    setProjects(projectsData);
+    try {
+        const blocksData = await mockService.getFundacionBlocks();
+        const partnersData = await mockService.getPartners();
+        const projectsData = await mockService.getFundacionProjects();
+        setBlocks(blocksData);
+        setPartners(partnersData);
+        setProjects(projectsData);
+    } catch (err) {
+        console.error('Error loading fundacion data:', err);
+    }
   };
 
   const handleDelete = async (id: string) => {
     if (window.confirm('¿Estás seguro de que quieres eliminar este bloque?')) {
-      await mockService.deleteFundacionBlock(id);
-      refreshData();
+      try {
+          await mockService.deleteFundacionBlock(id);
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al eliminar el bloque.');
+      }
     }
   };
 
@@ -78,9 +88,14 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
         imageUrl: formImage,
         files: formFiles
       };
-      await mockService.updateFundacionBlock(updatedBlock);
-      setEditingBlockId(null);
-      refreshData();
+      try {
+          await mockService.updateFundacionBlock(updatedBlock);
+          setEditingBlockId(null);
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al guardar el bloque.');
+      }
     }
   };
 
@@ -101,10 +116,15 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
       files: formFiles
     };
 
-    await mockService.addFundacionBlock(newBlock);
-    refreshData();
-    setIsAdding(false);
-    resetForm();
+    try {
+        await mockService.addFundacionBlock(newBlock);
+        refreshData();
+        setIsAdding(false);
+        resetForm();
+    } catch (err) {
+        console.error(err);
+        alert('Error al crear el bloque.');
+    }
   };
 
   const resetForm = () => {
@@ -116,20 +136,34 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      const url = await mockService.uploadFile(e.target.files[0]);
-      setFormImage(url);
+      try {
+          const url = await mockService.uploadFile(e.target.files[0]);
+          setFormImage(url);
+      } catch (err) {
+          console.error(err);
+          alert('Error al subir la imagen.');
+      } finally {
+          e.target.value = '';
+      }
     }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       if (e.target.files && e.target.files[0]) {
           const file = e.target.files[0];
-          const url = await mockService.uploadFile(file);
-          const newFile: FundacionFile = {
-              name: file.name,
-              url: url
-          };
-          setFormFiles([...formFiles, newFile]);
+          try {
+              const url = await mockService.uploadFile(file);
+              const newFile: FundacionFile = {
+                  name: file.name,
+                  url: url
+              };
+              setFormFiles([...formFiles, newFile]);
+          } catch (err) {
+              console.error(err);
+              alert('Error al subir el documento.');
+          } finally {
+              e.target.value = '';
+          }
       }
   };
 
@@ -140,8 +174,15 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
   // --- Project Logic ---
   const handleProjectImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       if (e.target.files && e.target.files[0]) {
-          const url = await mockService.uploadFile(e.target.files[0]);
-          setProjectForm({ ...projectForm, imageUrl: url });
+          try {
+              const url = await mockService.uploadFile(e.target.files[0]);
+              setProjectForm({ ...projectForm, imageUrl: url });
+          } catch (err) {
+              console.error(err);
+              alert('Error al subir la imagen del proyecto.');
+          } finally {
+              e.target.value = '';
+          }
       }
   };
 
@@ -157,21 +198,31 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
           linkUrl: projectForm.linkUrl
       };
 
-      if (editingProjectId) {
-          await mockService.updateFundacionProject(projectData);
-      } else {
-          await mockService.addFundacionProject(projectData);
+      try {
+          if (editingProjectId) {
+              await mockService.updateFundacionProject(projectData);
+          } else {
+              await mockService.addFundacionProject(projectData);
+          }
+          setIsAddingProject(false);
+          setEditingProjectId(null);
+          setProjectForm({});
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al guardar el proyecto.');
       }
-      setIsAddingProject(false);
-      setEditingProjectId(null);
-      setProjectForm({});
-      refreshData();
   };
 
   const handleDeleteProject = async (id: string) => {
       if (window.confirm('¿Eliminar proyecto?')) {
-          await mockService.deleteFundacionProject(id);
-          refreshData();
+          try {
+              await mockService.deleteFundacionProject(id);
+              refreshData();
+          } catch (err) {
+              console.error(err);
+              alert('Error al eliminar el proyecto.');
+          }
       }
   };
 
@@ -191,31 +242,45 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
           try {
               const url = await mockService.uploadFile(e.target.files[0]);
               setPartnerLogo(url);
+          } catch (err) {
+              console.error(err);
+              alert('Error al subir el logo.');
           } finally {
               setIsUploadingLogo(false);
+              e.target.value = '';
           }
       }
   };
 
   const handleAddPartner = async () => {
       if (!partnerName || !partnerLogo) return;
-      await mockService.addPartner({
-          id: Date.now().toString(),
-          name: partnerName,
-          logoUrl: partnerLogo,
-          url: partnerUrl
-      });
-      setIsAddingPartner(false);
-      setPartnerName('');
-      setPartnerLogo('');
-      setPartnerUrl('');
-      refreshData();
+      try {
+          await mockService.addPartner({
+              id: Date.now().toString(),
+              name: partnerName,
+              logoUrl: partnerLogo,
+              url: partnerUrl
+          });
+          setIsAddingPartner(false);
+          setPartnerName('');
+          setPartnerLogo('');
+          setPartnerUrl('');
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al añadir colaborador.');
+      }
   };
 
   const handleDeletePartner = async (id: string) => {
       if (window.confirm("¿Eliminar este colaborador?")) {
-          await mockService.deletePartner(id);
-          refreshData();
+          try {
+              await mockService.deletePartner(id);
+              refreshData();
+          } catch (err) {
+              console.error(err);
+              alert('Error al eliminar colaborador.');
+          }
       }
   };
 
@@ -315,12 +380,20 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
             ) : (
               /* Display Mode */
               <div className="bg-white rounded-[2.5rem] p-8 md:p-12 shadow-sm border border-zinc-100 hover:shadow-md transition-shadow">
-                {block.title && (
-                  <h3 className="text-3xl font-serif font-bold text-zinc-900 mb-6 relative inline-block">
-                    {block.title}
-                    <span className="absolute -bottom-2 left-0 w-1/3 h-1 bg-rose-200 rounded-full"></span>
-                  </h3>
-                )}
+                <div className="flex items-start justify-between gap-4 mb-6">
+                  {block.title ? (
+                    <h3 className="text-3xl font-serif font-bold text-zinc-900 relative inline-block">
+                      {block.title}
+                      <span className="absolute -bottom-2 left-0 w-1/3 h-1 bg-rose-200 rounded-full"></span>
+                    </h3>
+                  ) : <div />}
+                  <ShareButton
+                    variant="icon"
+                    title={block.title || 'Fundación Flores'}
+                    text={block.text || block.title || 'Fundación Flores'}
+                    url={block.imageUrl || undefined}
+                  />
+                </div>
                 
                 <div className={`grid gap-8 ${block.imageUrl ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
                      {/* Text Section */}
@@ -572,11 +645,19 @@ export const Fundacion: React.FC<FundacionProps> = ({ user }) => {
                           <span className="text-xs font-bold text-rose-500 uppercase tracking-widest mb-2">{project.category}</span>
                           <h4 className="text-xl font-serif font-bold text-zinc-900 mb-3">{project.title}</h4>
                           <p className="text-sm text-zinc-500 leading-relaxed mb-4 flex-1">{project.description}</p>
-                          {project.linkUrl && (
-                              <a href={project.linkUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center text-xs font-bold text-zinc-800 hover:text-rose-600 transition-colors mt-auto">
-                                  Más Información <Globe size={12} className="ml-1"/>
-                              </a>
-                          )}
+                          <div className="mt-auto pt-3 border-t border-zinc-100 flex items-center justify-between gap-2">
+                              {project.linkUrl ? (
+                                  <a href={project.linkUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center text-xs font-bold text-zinc-800 hover:text-rose-600 transition-colors">
+                                      Más Información <Globe size={12} className="ml-1"/>
+                                  </a>
+                              ) : <span />}
+                              <ShareButton
+                                  variant="icon"
+                                  title={project.title}
+                                  text={project.description}
+                                  url={project.linkUrl || undefined}
+                              />
+                          </div>
                       </div>
                   </div>
               ))}

@@ -4,7 +4,6 @@ import * as d3 from 'd3';
 import { mockService } from '../services/mockService';
 import { TreeMember, MediaItem, MediaType, HistoricalEvent, EventType, FolderCategory, Milestone } from '../types';
 import { Plus, Edit2, X, Save, UserPlus, Image as ImageIcon, ZoomIn, ZoomOut, Search, Trash2, Loader2, Baby, Upload, Clock, List, GitBranch, MapPin, Calendar, FileText, Music, Video, User, Sparkles, Filter, Sprout, ChevronUp, ChevronDown, ExternalLink, Film, PlayCircle, ChevronLeft, ChevronRight, RefreshCw, Eye, Users, Flag } from 'lucide-react';
-import { GoogleGenAI } from '@google/genai';
 
 interface FamilyGroup {
     rootId: string;
@@ -211,19 +210,24 @@ export const Genealogy: React.FC = () => {
       if (!editForm.name) return;
       setIsEnhancingBio(true);
       try {
-          const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-          const response = await ai.models.generateContent({
-              model: 'gemini-3-flash-preview',
-              contents: `Redacta una biografía breve, cálida y genealógica para ${editForm.name}.
-              Datos actuales: ${JSON.stringify(editForm)}.
-              Si hay texto existente en la descripción ("${editForm.description || ''}"), úsalo como base y mejóralo.
-              El tono debe ser respetuoso y familiar.
-              Devuelve SOLO el texto de la biografía, sin JSON ni markdown extra.`
+          const res = await fetch('/api/gemini/generate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                  model: 'gemini-3-flash-preview',
+                  contents: `Redacta una biografía breve, cálida y genealógica para ${editForm.name}.
+                  Datos actuales: ${JSON.stringify(editForm)}.
+                  Si hay texto existente en la descripción ("${editForm.description || ''}"), úsalo como base y mejóralo.
+                  El tono debe ser respetuoso y familiar.
+                  Devuelve SOLO el texto de la biografía, sin JSON ni markdown extra.`
+              })
           });
-          
-          if (response.text) {
-              // Strip potential markdown code blocks if the model adds them despite instructions
-              let cleanedText = response.text.replace(/^```(markdown|text)?\n/, '').replace(/\n```$/, '');
+          if (!res.ok) {
+              throw new Error('Error al conectar con la IA.');
+          }
+          const data = await res.json();
+          if (data.text) {
+              const cleanedText = String(data.text).replace(/^```(markdown|text)?\n/, '').replace(/\n```$/, '');
               setEditForm(prev => ({ ...prev, description: cleanedText }));
           }
       } catch (error) {

@@ -77,9 +77,14 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
   };
 
   const handleSaveInfo = async () => {
-      await mockService.updateEstanciasInfo(editedInfoText);
-      setInfoText(editedInfoText);
-      setIsEditingInfo(false);
+      try {
+          await mockService.updateEstanciasInfo(editedInfoText);
+          setInfoText(editedInfoText);
+          setIsEditingInfo(false);
+      } catch (err) {
+          console.error('Error saving info:', err);
+          alert('Error al guardar la información.');
+      }
   };
 
   // --- Room Management ---
@@ -103,18 +108,28 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
 
   const handleSaveRoom = async () => {
       if (!tempRoomData || !tempRoomData.id) return;
-      await mockService.updateRoomDetails(tempRoomData);
-      setEditingRoomId(null);
-      setTempRoomData(null);
-      setIsCreatingRoom(false);
-      refreshData();
+      try {
+          await mockService.updateRoomDetails(tempRoomData);
+          setEditingRoomId(null);
+          setTempRoomData(null);
+          setIsCreatingRoom(false);
+          refreshData();
+      } catch (err) {
+          console.error('Error saving room:', err);
+          alert('Error al guardar la estancia.');
+      }
   };
 
   const handleDeleteRoom = async (id: string) => {
       if (window.confirm("¿Seguro que quieres eliminar esta habitación? Se borrarán sus datos de disponibilidad.")) {
-          await mockService.deleteRoomDetail(id);
-          setEditingRoomId(null);
-          refreshData();
+          try {
+              await mockService.deleteRoomDetail(id);
+              setEditingRoomId(null);
+              refreshData();
+          } catch (err) {
+              console.error('Error deleting room:', err);
+              alert('Error al eliminar la estancia.');
+          }
       }
   };
 
@@ -135,8 +150,10 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
               setTempRoomData({ ...tempRoomData, media: newMedia });
           } catch (error) {
               console.error("Error uploading room image", error);
+              alert("Error al subir la imagen.");
           } finally {
               setIsUploading(false);
+              e.target.value = '';
           }
       }
   };
@@ -173,59 +190,82 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
           alert("Por favor selecciona fechas y al menos una habitación.");
           return;
       }
+      if (requestForm.endDate < requestForm.startDate) {
+          alert("La fecha de salida no puede ser anterior a la de entrada.");
+          return;
+      }
 
-      if (userEditingBookingId) {
-          // Update existing booking
-          const existingBooking = bookings.find(b => b.id === userEditingBookingId);
-          if (existingBooking) {
-              await mockService.updateBooking({
-                  ...existingBooking,
+      try {
+          if (userEditingBookingId) {
+              // Update existing booking
+              const existingBooking = bookings.find(b => b.id === userEditingBookingId);
+              if (existingBooking) {
+                  await mockService.updateBooking({
+                      ...existingBooking,
+                      rooms: requestForm.selectedRooms,
+                      startDate: requestForm.startDate,
+                      endDate: requestForm.endDate,
+                      status: existingBooking.status === BookingStatus.REJECTED ? BookingStatus.PENDING : existingBooking.status
+                  });
+                  alert("Reserva actualizada.");
+              }
+          } else {
+              // Create new booking
+              await mockService.addBooking({
+                  id: Date.now().toString(),
+                  userId: user.id,
+                  userName: user.name,
                   rooms: requestForm.selectedRooms,
                   startDate: requestForm.startDate,
                   endDate: requestForm.endDate,
-                  // We preserve the status (or reset to Pending if you prefer strict re-approval logic)
-                  status: existingBooking.status === BookingStatus.REJECTED ? BookingStatus.PENDING : existingBooking.status 
+                  status: BookingStatus.PENDING,
+                  createdAt: new Date().toISOString()
               });
-              alert("Reserva actualizada.");
+              alert("Solicitud enviada correctamente. Queda pendiente de aprobación.");
           }
-      } else {
-          // Create new booking
-          await mockService.addBooking({
-              id: Date.now().toString(),
-              userId: user.id,
-              userName: user.name,
-              rooms: requestForm.selectedRooms,
-              startDate: requestForm.startDate,
-              endDate: requestForm.endDate,
-              status: BookingStatus.PENDING,
-              createdAt: new Date().toISOString()
-          });
-          alert("Solicitud enviada correctamente. Queda pendiente de aprobación.");
-      }
 
-      setIsRequesting(false);
-      setUserEditingBookingId(null);
-      setRequestForm({ startDate: '', endDate: '', selectedRooms: [] });
-      refreshData();
+          setIsRequesting(false);
+          setUserEditingBookingId(null);
+          setRequestForm({ startDate: '', endDate: '', selectedRooms: [] });
+          refreshData();
+      } catch (err) {
+          console.error('Error submitting booking:', err);
+          alert('Error al guardar la reserva.');
+      }
   };
 
   const handleDeleteBooking = async (id: string) => {
       if(window.confirm('¿Eliminar esta reserva permanentemente?')) {
-          await mockService.deleteBooking(id);
-          refreshData();
+          try {
+              await mockService.deleteBooking(id);
+              refreshData();
+          } catch (err) {
+              console.error('Error deleting booking:', err);
+              alert('Error al eliminar la reserva.');
+          }
       }
   };
 
   // --- Admin Booking Management ---
   const handleApproveBooking = async (id: string) => {
-      await mockService.updateBookingStatus(id, BookingStatus.CONFIRMED);
-      refreshData();
+      try {
+          await mockService.updateBookingStatus(id, BookingStatus.CONFIRMED);
+          refreshData();
+      } catch (err) {
+          console.error('Error approving booking:', err);
+          alert('Error al aprobar la reserva.');
+      }
   };
 
   const handleRejectBooking = async (id: string) => {
       if(window.confirm('¿Rechazar esta solicitud?')) {
-          await mockService.updateBookingStatus(id, BookingStatus.REJECTED);
-          refreshData();
+          try {
+              await mockService.updateBookingStatus(id, BookingStatus.REJECTED);
+              refreshData();
+          } catch (err) {
+              console.error('Error rejecting booking:', err);
+              alert('Error al rechazar la solicitud.');
+          }
       }
   };
 
@@ -269,6 +309,10 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
           alert("Faltan datos obligatorios.");
           return;
       }
+      if (adminForm.endDate < adminForm.startDate) {
+          alert("La fecha de salida no puede ser anterior a la de entrada.");
+          return;
+      }
 
       // Logic to resolve Name if selected from list
       let finalName = adminForm.userName;
@@ -287,17 +331,21 @@ export const Estancias: React.FC<EstanciasProps> = ({ user }) => {
           startDate: adminForm.startDate,
           endDate: adminForm.endDate,
           status: adminForm.status,
-          createdAt: new Date().toISOString() // In edit, strictly we might keep original, but simplicity here
+          createdAt: new Date().toISOString()
       };
 
-      if (editingBookingId) {
-          await mockService.updateBooking(bookingData);
-      } else {
-          await mockService.addBooking(bookingData);
+      try {
+          if (editingBookingId) {
+              await mockService.updateBooking(bookingData);
+          } else {
+              await mockService.addBooking(bookingData);
+          }
+          setAdminModalOpen(false);
+          refreshData();
+      } catch (err) {
+          console.error('Error saving admin booking:', err);
+          alert('Error al guardar la reserva.');
       }
-
-      setAdminModalOpen(false);
-      refreshData();
   };
 
   const getRoomStatusForDay = (date: Date, roomId: string) => {

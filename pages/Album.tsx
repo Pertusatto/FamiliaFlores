@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { User, MediaItem, MediaFolder, MediaType, FolderCategory, TreeMember } from '../types';
 import { mockService } from '../services/mockService';
 import { Folder, Image as ImageIcon, Video, Plus, ArrowLeft, Upload, Trash2, MoreVertical, X, FolderPlus, FileText, ChevronLeft, ChevronRight, Download, PlayCircle, RefreshCw, Search, Edit2, Check, UserPlus, Users, Music, Tag } from 'lucide-react';
+import { ShareButton } from '../components/ShareButton';
 
 interface AlbumProps {
   user: User;
@@ -78,8 +79,7 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
   }, [isSlideshowMode, isSlideshowFinished, slideshowImages]);
 
   const refreshData = async () => {
-    // Only set loading if not already loading (to avoid flicker on progress updates)
-    if (!isLoading) setIsLoading(true);
+    setIsLoading(true);
     try {
         const members = await mockService.getTreeMembers();
         setTreeMembers(members);
@@ -93,23 +93,30 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
             const all = await mockService.getAllMedia();
             setAllMediaForPreviews(all);
         }
+    } catch (err) {
+        console.error('Error loading album data:', err);
     } finally {
-        if(uploadProgress === 0) setIsLoading(false);
+        setIsLoading(false);
     }
   };
 
   const handleCreateFolder = async () => {
-      if(!newFolderName) return;
-      await mockService.addFolder({
-          id: Date.now().toString(),
-          name: newFolderName,
-          category: newFolderCategory,
-          createdAt: new Date().toISOString(),
-          uploaderId: user.id
-      });
-      setCreateFolderOpen(false);
-      setNewFolderName('');
-      refreshData();
+      if(!newFolderName.trim()) return;
+      try {
+          await mockService.addFolder({
+              id: Date.now().toString(),
+              name: newFolderName.trim(),
+              category: newFolderCategory,
+              createdAt: new Date().toISOString(),
+              uploaderId: user.id
+          });
+          setCreateFolderOpen(false);
+          setNewFolderName('');
+          refreshData();
+      } catch (err) {
+          console.error('Error creating folder:', err);
+          alert('Error al crear la carpeta.');
+      }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -149,21 +156,32 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
           } finally {
               setIsLoading(false);
               setUploadProgress(0);
+              e.target.value = '';
           }
       }
   };
 
   const handleDeleteMedia = async (id: string) => {
       if(window.confirm("¿Eliminar este archivo?")) {
-          await mockService.deleteMedia(id);
-          refreshData();
+          try {
+              await mockService.deleteMedia(id);
+              refreshData();
+          } catch (err) {
+              console.error('Error deleting media:', err);
+              alert('Error al eliminar el archivo.');
+          }
       }
   };
 
   const handleDeleteFolder = async (id: string) => {
       if(window.confirm("¿Eliminar carpeta y su contenido?")) {
-          await mockService.deleteFolder(id);
-          refreshData();
+          try {
+              await mockService.deleteFolder(id);
+              refreshData();
+          } catch (err) {
+              console.error('Error deleting folder:', err);
+              alert('Error al eliminar la carpeta.');
+          }
       }
   };
 
@@ -188,9 +206,14 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
           tags: editFreeTags // Save free text tags separately
       };
 
-      await mockService.updateMedia(updatedMedia);
-      setIsEditingMedia(false);
-      refreshData(); // Refresh list to show new info
+      try {
+          await mockService.updateMedia(updatedMedia);
+          setIsEditingMedia(false);
+          refreshData(); // Refresh list to show new info
+      } catch (err) {
+          console.error('Error updating media:', err);
+          alert('Error al guardar cambios.');
+      }
   };
 
   const handleAddMemberTag = (memberId: string) => {
@@ -220,15 +243,15 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
       
       const filterFn = (m: MediaItem) => {
           // 1. Title Search
-          const titleMatch = m.title.toLowerCase().includes(lowerSearch);
+          const titleMatch = (m.title || '').toLowerCase().includes(lowerSearch);
           
           // 2. Free Tags Search
-          const tagMatch = m.tags && m.tags.some(t => t.toLowerCase().includes(lowerSearch));
+          const tagMatch = Array.isArray(m.tags) && m.tags.some(t => (t || '').toLowerCase().includes(lowerSearch));
           
           // 3. Family Member Name Search (Resolve IDs)
           const memberMatch = m.taggedMemberIds?.some(id => {
               const member = treeMembers.find(tm => tm.id === id);
-              return member?.name.toLowerCase().includes(lowerSearch);
+              return (member?.name || '').toLowerCase().includes(lowerSearch);
           });
 
           return titleMatch || tagMatch || memberMatch;
@@ -247,7 +270,7 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
   const getDisplayedFolders = () => {
       if (currentFolder) return []; // Don't show folders inside a folder
       if (!searchTerm) return folders;
-      return folders.filter(f => f.name.toLowerCase().includes(searchTerm.toLowerCase()));
+      return folders.filter(f => (f.name || '').toLowerCase().includes(searchTerm.toLowerCase()));
   };
 
   const displayedMedia = getDisplayedMedia();
@@ -637,13 +660,25 @@ export const Album: React.FC<AlbumProps> = ({ user }) => {
                            
                            <p className="text-sm opacity-60 uppercase tracking-widest mt-2">{lightboxIndex + 1} / {displayedMedia.length}</p>
                            
-                           <a 
-                             href={displayedMedia[lightboxIndex].url} 
-                             download 
-                             className="inline-flex items-center mt-4 text-xs font-bold opacity-50 hover:opacity-100 transition-opacity"
-                           >
-                               <Download className="w-4 h-4 mr-1"/> Descargar Original
-                           </a>
+                           <div className="flex items-center justify-center gap-4 mt-4 flex-wrap">
+                               <a 
+                                 href={displayedMedia[lightboxIndex].url} 
+                                 download 
+                                 className="inline-flex items-center text-xs font-bold opacity-70 hover:opacity-100 transition-opacity"
+                               >
+                                   <Download className="w-4 h-4 mr-1"/> Descargar Original
+                               </a>
+                               <ShareButton
+                                   variant="pill"
+                                   dark
+                                   title={displayedMedia[lightboxIndex].title}
+                                   text={displayedMedia[lightboxIndex].description || displayedMedia[lightboxIndex].title}
+                                   url={displayedMedia[lightboxIndex].url}
+                                   downloadUrl={displayedMedia[lightboxIndex].url}
+                                   downloadFilename={displayedMedia[lightboxIndex].title}
+                                   label="Compartir"
+                               />
+                           </div>
                        </div>
                    )}
                </div>

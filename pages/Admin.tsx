@@ -70,8 +70,13 @@ export const Admin: React.FC = () => {
 
   const handleDelete = async (id: string) => {
     if (window.confirm('¿Seguro que quieres eliminar este usuario?')) {
-      await mockService.deleteUser(id);
-      refreshData();
+      try {
+          await mockService.deleteUser(id);
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al eliminar usuario.');
+      }
     }
   };
 
@@ -80,22 +85,37 @@ export const Admin: React.FC = () => {
       const action = newStatus === UserStatus.SUSPENDED ? 'suspender' : 'activar';
       
       if(window.confirm(`¿Estás seguro de que quieres ${action} el acceso a este usuario?`)) {
-          await mockService.updateUserStatus(id, newStatus);
-          refreshData();
+          try {
+              await mockService.updateUserStatus(id, newStatus);
+              refreshData();
+          } catch (err) {
+              console.error(err);
+              alert('Error al actualizar estado del usuario.');
+          }
       }
   };
 
   const handleApprove = async (id: string) => {
-      await mockService.updateUserStatus(id, UserStatus.ACTIVE);
-      await mockService.updateUserRole(id, approveRole);
-      refreshData();
-      setApprovingUser(null);
+      try {
+          await mockService.updateUserStatus(id, UserStatus.ACTIVE);
+          await mockService.updateUserRole(id, approveRole);
+          refreshData();
+          setApprovingUser(null);
+      } catch (err) {
+          console.error(err);
+          alert('Error al aprobar usuario.');
+      }
   };
 
   const handleVerifyEmail = async (id: string) => {
       if(window.confirm("¿Confirmar manualmente el correo de este usuario? Podrá acceder sin verificar su email.")) {
-          await mockService.verifyUserEmail(id);
-          refreshData();
+          try {
+              await mockService.verifyUserEmail(id);
+              refreshData();
+          } catch (err) {
+              console.error(err);
+              alert('Error al verificar correo.');
+          }
       }
   };
 
@@ -103,23 +123,23 @@ export const Admin: React.FC = () => {
       e.preventDefault();
       if(!newUser.name || !newUser.email) return;
 
-      // 1. Create User in DB (Pre-approved as ACTIVE since Admin is inviting)
-      await mockService.addUser({
-          id: Date.now().toString(),
-          name: newUser.name,
-          email: newUser.email,
-          role: newUser.role,
-          status: UserStatus.ACTIVE, // Auto-activate invited users
-          avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(newUser.name)}&background=random`,
-          newsletterSubscribed: true,
-          password: 'password', // Placeholder, they should use Google or Reset Password
-          emailVerified: true // Auto-verify invited users
-      });
+      try {
+          // 1. Create User in DB (Pre-approved as ACTIVE since Admin is inviting)
+          await mockService.addUser({
+              id: Date.now().toString(),
+              name: newUser.name,
+              email: newUser.email,
+              role: newUser.role,
+              status: UserStatus.ACTIVE, // Auto-activate invited users
+              avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(newUser.name)}&background=random`,
+              newsletterSubscribed: true,
+              emailVerified: true // Auto-verify invited users
+          });
 
-      // 2. Trigger Email Client
-      const appLink = window.location.origin;
-      const subject = "Invitación al Portal Familia Flores";
-      const body = `Hola ${newUser.name},
+          // 2. Trigger Email Client
+          const appLink = window.location.origin;
+          const subject = "Invitación al Portal Familia Flores";
+          const body = `Hola ${newUser.name},
 
 Te he invitado al portal privado de la Familia Flores.
 
@@ -130,11 +150,15 @@ Por favor, inicia sesión usando tu cuenta de Google o regístrate con este corr
 Bienvenido/a,
 La Administración`;
 
-      window.location.href = `mailto:${newUser.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+          window.location.href = `mailto:${newUser.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 
-      refreshData();
-      setIsCreating(false);
-      setNewUser({ name: '', email: '', role: UserRole.FAMILIA });
+          refreshData();
+          setIsCreating(false);
+          setNewUser({ name: '', email: '', role: UserRole.FAMILIA });
+      } catch (err) {
+          console.error(err);
+          alert('Error al crear la invitación.');
+      }
   };
 
   const handleEditUser = (user: User) => {
@@ -144,13 +168,18 @@ La Administración`;
 
   const handleSaveEditUser = async () => {
       if(!editingUser || !editForm.name) return;
-      await mockService.updateUser({
-          id: editingUser.id,
-          name: editForm.name,
-          role: editForm.role
-      });
-      setEditingUser(null);
-      refreshData();
+      try {
+          await mockService.updateUser({
+              id: editingUser.id,
+              name: editForm.name,
+              role: editForm.role
+          });
+          setEditingUser(null);
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al guardar cambios del usuario.');
+      }
   };
 
   const handleGeneratePreview = () => {
@@ -173,76 +202,124 @@ La Administración`;
 
   const handleDeleteMessage = async (id: string) => {
       if(window.confirm('¿Eliminar este mensaje?')) {
-          await mockService.deleteAdminMessage(id);
-          refreshData();
+          try {
+              await mockService.deleteAdminMessage(id);
+              refreshData();
+          } catch (err) {
+              console.error(err);
+              alert('Error al eliminar mensaje.');
+          }
       }
+  };
+
+  const notifySettingsUpdated = () => {
+      window.dispatchEvent(new Event('ff-settings-updated'));
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
-      const newUrl = await mockService.uploadFile(file);
-      await mockService.updateLogoUrl(newUrl);
-      refreshData();
+      try {
+          const newUrl = await mockService.uploadFile(file);
+          await mockService.updateLogoUrl(newUrl);
+          notifySettingsUpdated();
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al subir el logo.');
+      } finally {
+          e.target.value = '';
+      }
     }
   };
 
   const handleBackgroundUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       if (e.target.files && e.target.files[0]) {
           const file = e.target.files[0];
-          const newUrl = await mockService.uploadFile(file);
-          
-          const currentBackgrounds = globalSettings.uploadedBackgrounds || [];
-          const newBackgrounds = currentBackgrounds.includes(newUrl) ? currentBackgrounds : [...currentBackgrounds, newUrl];
-          
-          const newSettings = { 
-              ...globalSettings, 
-              backgroundImage: newUrl,
-              uploadedBackgrounds: newBackgrounds
-          };
-          
-          await mockService.updateGlobalSettings(newSettings);
-          refreshData();
+          try {
+              const newUrl = await mockService.uploadFile(file);
+              const currentBackgrounds = globalSettings.uploadedBackgrounds || [];
+              const newBackgrounds = currentBackgrounds.includes(newUrl) ? currentBackgrounds : [...currentBackgrounds, newUrl];
+
+              const newSettings = {
+                  ...globalSettings,
+                  backgroundImage: newUrl,
+                  uploadedBackgrounds: newBackgrounds
+              };
+
+              await mockService.updateGlobalSettings(newSettings);
+              notifySettingsUpdated();
+              refreshData();
+          } catch (err) {
+              console.error(err);
+              alert('Error al subir el fondo.');
+          } finally {
+              e.target.value = '';
+          }
       }
   };
 
   const handleSelectBackground = async (url: string) => {
-      await mockService.updateGlobalSettings({ ...globalSettings, backgroundImage: url });
-      refreshData();
+      try {
+          await mockService.updateGlobalSettings({ ...globalSettings, backgroundImage: url });
+          notifySettingsUpdated();
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al aplicar el fondo.');
+      }
   };
 
   const handleDeleteBackground = async (url: string) => {
       if (!window.confirm("¿Eliminar este fondo de la galería?")) return;
 
-      const newBackgrounds = globalSettings.uploadedBackgrounds?.filter(u => u !== url) || [];
-      let currentBg = globalSettings.backgroundImage;
-      
-      // If deleting currently active background, reset active
-      if (currentBg === url) currentBg = undefined;
+      try {
+          const newBackgrounds = globalSettings.uploadedBackgrounds?.filter(u => u !== url) || [];
+          let currentBg = globalSettings.backgroundImage;
 
-      await mockService.updateGlobalSettings({ 
-          ...globalSettings, 
-          backgroundImage: currentBg, 
-          uploadedBackgrounds: newBackgrounds 
-      });
-      refreshData();
+          // If deleting currently active background, reset active with empty string so Firestore clears it
+          if (currentBg === url) currentBg = '';
+
+          await mockService.updateGlobalSettings({
+              ...globalSettings,
+              backgroundImage: currentBg,
+              uploadedBackgrounds: newBackgrounds
+          });
+          notifySettingsUpdated();
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al eliminar el fondo.');
+      }
   };
 
   const handleBackgroundColorChange = async (color: string) => {
-      await mockService.updateGlobalSettings({ ...globalSettings, backgroundColor: color, backgroundImage: undefined });
-      refreshData();
+      try {
+          await mockService.updateGlobalSettings({ ...globalSettings, backgroundColor: color, backgroundImage: '' });
+          notifySettingsUpdated();
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al cambiar el color de fondo.');
+      }
   };
 
   const handleSaveDisclaimer = async () => {
-      await mockService.updateGlobalSettings({ ...globalSettings, footerDisclaimer: editedDisclaimer });
-      refreshData();
-      alert("Aviso legal actualizado.");
+      try {
+          await mockService.updateGlobalSettings({ ...globalSettings, footerDisclaimer: editedDisclaimer });
+          notifySettingsUpdated();
+          refreshData();
+          alert("Aviso legal actualizado.");
+      } catch (err) {
+          console.error(err);
+          alert('Error al guardar el aviso legal.');
+      }
   };
 
-  const filteredUsers = users.filter(u => 
-    (u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    u.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    u.role.toLowerCase().includes(searchTerm.toLowerCase())) &&
+  const filteredUsers = users.filter(u =>
+    ((u.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (u.email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (u.role || '').toLowerCase().includes(searchTerm.toLowerCase())) &&
     (activeTab === 'USERS' ? u.status !== UserStatus.PENDING : u.status === UserStatus.PENDING)
   );
 
@@ -257,7 +334,7 @@ La Administración`;
               const d = new Date();
               d.setDate(now.getDate() - i);
               const dateKey = d.toISOString().split('T')[0];
-              const dayVisits = visits.filter(v => v.timestamp.startsWith(dateKey));
+              const dayVisits = visits.filter(v => (v.timestamp || '').startsWith(dateKey));
               data.push({
                   label: d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }),
                   fullDate: dateKey,
@@ -270,7 +347,7 @@ La Administración`;
           for (let i = 11; i >= 0; i--) {
               const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
               const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; // YYYY-MM
-              const monthVisits = visits.filter(v => v.timestamp.startsWith(monthKey));
+              const monthVisits = visits.filter(v => (v.timestamp || '').startsWith(monthKey));
               data.push({
                   label: d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' }),
                   fullDate: monthKey,
@@ -283,7 +360,7 @@ La Administración`;
           for (let i = 4; i >= 0; i--) {
               const year = now.getFullYear() - i;
               const yearKey = `${year}`;
-              const yearVisits = visits.filter(v => v.timestamp.startsWith(yearKey));
+              const yearVisits = visits.filter(v => (v.timestamp || '').startsWith(yearKey));
               data.push({
                   label: year.toString(),
                   fullDate: yearKey,
@@ -657,7 +734,7 @@ La Administración`;
                                       </div>
                                   </div>
                                   <div className="flex items-center gap-4">
-                                      <span className="text-xs text-stone-400 font-bold">{new Date(msg.date).toLocaleDateString()}</p>
+                                      <span className="text-xs text-stone-400 font-bold">{new Date(msg.date).toLocaleDateString()}</span>
                                       <button onClick={() => handleDeleteMessage(msg.id)} className="text-stone-300 hover:text-red-500 transition-colors">
                                           <Trash2 size={16}/>
                                       </button>

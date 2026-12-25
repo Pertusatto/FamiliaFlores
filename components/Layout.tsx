@@ -62,22 +62,22 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
 
   useEffect(() => {
       const fetchData = async () => {
-          const logo = await mockService.getLogoUrl();
-          setLogoUrl(logo);
-          const settings = await mockService.getGlobalSettings();
-          setGlobalSettings(settings);
+          try {
+              const [logo, settings] = await Promise.all([
+                  mockService.getLogoUrl(),
+                  mockService.getGlobalSettings()
+              ]);
+              setLogoUrl(logo);
+              setGlobalSettings(settings);
+          } catch (e) {
+              console.warn('Failed to load layout settings:', e);
+          }
       };
       
       fetchData();
-      
-      const interval = setInterval(async () => {
-          const logo = await mockService.getLogoUrl();
-          if (logo !== logoUrl) setLogoUrl(logo);
-          const settings = await mockService.getGlobalSettings();
-          setGlobalSettings(settings);
-      }, 5000); 
-      return () => clearInterval(interval);
-  }, [logoUrl]);
+      window.addEventListener('ff-settings-updated', fetchData);
+      return () => window.removeEventListener('ff-settings-updated', fetchData);
+  }, []);
 
   useEffect(() => {
       if (user) {
@@ -87,43 +87,81 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      const newUrl = await mockService.uploadFile(file);
-      await mockService.updateLogoUrl(newUrl);
-      setLogoUrl(newUrl);
+      try {
+        const file = e.target.files[0];
+        const newUrl = await mockService.uploadFile(file);
+        await mockService.updateLogoUrl(newUrl);
+        setLogoUrl(newUrl);
+        window.dispatchEvent(new Event('ff-settings-updated'));
+      } catch (err: any) {
+        console.error('Logo upload failed:', err);
+        alert(err?.message || 'Error al subir el logo.');
+      } finally {
+        e.target.value = '';
+      }
     }
   };
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (user && e.target.files && e.target.files[0]) {
+      try {
         const file = e.target.files[0];
         const newUrl = await mockService.uploadFile(file);
         await mockService.updateUserAvatar(user.id, newUrl);
+        try {
+          await authService.updateCurrentUserProfile({ photoURL: newUrl });
+        } catch (authErr) {
+          console.warn('Could not sync avatar to Auth profile:', authErr);
+        }
         if (onUserUpdate) onUserUpdate({ ...user, avatar: newUrl });
+      } catch (err: any) {
+        console.error('Avatar upload failed:', err);
+        alert(err?.message || 'Error al subir la foto de perfil.');
+      } finally {
+        e.target.value = '';
+      }
     }
   };
 
   const handleSaveProfile = async () => {
       if (!user) return;
-      await mockService.updateUser({
-          id: user.id,
-          name: profileForm.name,
-          email: profileForm.email
-      });
-      if (onUserUpdate) {
-          onUserUpdate({ ...user, name: profileForm.name, email: profileForm.email });
+      const trimmedName = profileForm.name.trim();
+      if (!trimmedName) {
+          alert('El nombre no puede estar vacío.');
+          return;
       }
-      setProfileModalOpen(false);
+      try {
+          await mockService.updateUser({
+              id: user.id,
+              name: trimmedName,
+          });
+          try {
+              await authService.updateCurrentUserProfile({ displayName: trimmedName });
+          } catch (authErr) {
+              console.warn('Could not sync displayName to Auth profile:', authErr);
+          }
+          if (onUserUpdate) {
+              onUserUpdate({ ...user, name: trimmedName });
+          }
+          setProfileModalOpen(false);
+      } catch (err: any) {
+          console.error('Profile save failed:', err);
+          alert(err?.message || 'Error al guardar tu perfil.');
+      }
   };
 
   const handleDeleteAccount = async () => {
       if (!user) return;
       if (window.confirm("¿Estás seguro de que quieres eliminar tu cuenta permanentemente? Esta acción no se puede deshacer y borrará todos tus datos.")) {
           try {
-              // 1. Delete Firestore Data
-              await mockService.deleteUser(user.id);
-              // 2. Delete Auth Account
+              // 1. Delete Auth Account FIRST so requires-recent-login doesn't orphan/destroy the Firestore profile
               await authService.deleteAccount();
+              // 2. Clean up Firestore profile (best effort)
+              try {
+                  await mockService.deleteUser(user.id);
+              } catch (dbErr) {
+                  console.warn('Auth account deleted, but Firestore profile cleanup failed:', dbErr);
+              }
               
               setProfileModalOpen(false);
               onLogout();
@@ -172,19 +210,27 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
 
       {/* Sidebar - White Stucco Style */}
       <aside className={`
-        fixed inset-y-0 left-0 z-30 w-72 bg-white transform transition-transform duration-500 ease-out lg:translate-x-0 lg:static lg:h-screen lg:flex lg:flex-col shadow-2xl lg:shadow-xl shadow-zinc-200/50 rounded-r-[2.5rem] lg:rounded-r-none border-r border-zinc-100
+        fixed inset-y-0 left-0 z-30 w-72 h-dvh max-h-screen flex flex-col overflow-hidden bg-white transform transition-transform duration-500 ease-out lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen shadow-2xl lg:shadow-xl shadow-zinc-200/50 rounded-r-[2.5rem] lg:rounded-r-none border-r border-zinc-100
         ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
       `}>
         {/* Header */}
-        <div className="flex flex-col items-center justify-center py-8 border-b border-zinc-50 relative group">
+        <div className="shrink-0 flex flex-col items-center justify-center py-6 lg:py-8 border-b border-zinc-50 relative group">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="lg:hidden absolute top-4 right-4 p-2 rounded-full text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 transition-colors"
+            aria-label="Cerrar menú"
+          >
+            <X className="w-5 h-5" />
+          </button>
           <div className="relative">
-            <div className="w-28 h-28 mb-4 rounded-full bg-rose-50 p-1 flex items-center justify-center shadow-sm border-2 border-white overflow-hidden">
+            <div className="w-24 h-24 lg:w-28 lg:h-28 mb-3 lg:mb-4 rounded-full bg-rose-50 p-1 flex items-center justify-center shadow-sm border-2 border-white overflow-hidden">
               {logoUrl ? <img src={logoUrl} alt="Familia Flores" className="w-full h-full object-cover rounded-full" /> : <div className="w-full h-full bg-gray-200 animate-pulse"></div>}
             </div>
             
             {/* Admin Edit Logo Button */}
             {user.role === UserRole.ADMIN && (
-              <label className="absolute bottom-4 right-0 p-2 bg-white rounded-full shadow-md border border-zinc-100 cursor-pointer hover:bg-zinc-50 hover:text-rose-500 transition-all opacity-0 group-hover:opacity-100 transform translate-y-2 group-hover:translate-y-0">
+              <label className="absolute bottom-3 lg:bottom-4 right-0 p-2 bg-white rounded-full shadow-md border border-zinc-100 cursor-pointer hover:bg-zinc-50 hover:text-rose-500 transition-all opacity-0 group-hover:opacity-100 transform translate-y-2 group-hover:translate-y-0">
                 <input 
                   type="file" 
                   className="hidden" 
@@ -201,7 +247,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
         </div>
 
         {/* User Profile */}
-        <div className="px-6 py-6">
+        <div className="shrink-0 px-6 py-4 lg:py-6">
           <div className="relative group/profile">
               <div 
                 className="flex items-center space-x-4 bg-zinc-50 p-4 rounded-3xl border border-zinc-100 cursor-pointer hover:bg-zinc-100 transition-colors"
@@ -230,7 +276,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-4 space-y-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pb-2 space-y-1 touch-pan-y">
           <NavItem page="home" icon={Home} label="Inicio" userRole={user.role} isActive={currentPage === 'home'} onClick={() => handleNavClick('home')} />
           <NavItem page="genealogy" icon={Users} label="Árbol Genealógico" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} userRole={user.role} isActive={currentPage === 'genealogy'} onClick={() => handleNavClick('genealogy')} />
           <NavItem page="familia" icon={HeartHandshake} label="Comunidad" restrictedTo={[UserRole.ADMIN, UserRole.FAMILIA]} userRole={user.role} isActive={currentPage === 'familia'} onClick={() => handleNavClick('familia')} />
@@ -244,7 +290,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
           <NavItem page="admin" icon={Settings} label="Administración" restrictedTo={[UserRole.ADMIN]} userRole={user.role} isActive={currentPage === 'admin'} onClick={() => handleNavClick('admin')} />
         </nav>
 
-        <div className="p-6 border-t border-zinc-50">
+        <div className="shrink-0 p-4 lg:p-6 border-t border-zinc-50 bg-white">
           <button 
             onClick={onLogout}
             className="flex items-center w-full px-6 py-3 text-sm text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 rounded-2xl transition-colors"
@@ -282,7 +328,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
       {/* Profile Modal */}
       {isProfileModalOpen && (
           <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white rounded-[2.5rem] p-10 max-w-md w-full shadow-2xl">
+              <div className="bg-white rounded-[2.5rem] p-8 sm:p-10 max-w-md w-full shadow-2xl max-h-[90dvh] overflow-y-auto">
                   <div className="flex justify-between items-center mb-8">
                       <h3 className="text-2xl font-serif font-bold text-stone-800">Mi Perfil</h3>
                       <button onClick={() => setProfileModalOpen(false)} className="p-2 hover:bg-stone-100 rounded-full text-stone-500"><X className="w-5 h-5"/></button>
@@ -311,8 +357,9 @@ export const Layout: React.FC<LayoutProps> = ({ children, user, onLogout, curren
                           <label className="block text-xs font-bold text-stone-400 uppercase tracking-widest mb-2">Correo</label>
                           <input 
                               value={profileForm.email} 
-                              onChange={e => setProfileForm({...profileForm, email: e.target.value})}
-                              className="w-full p-4 bg-stone-50 rounded-2xl border-none focus:ring-2 focus:ring-stone-200 outline-none text-stone-600"
+                              readOnly
+                              disabled
+                              className="w-full p-4 bg-stone-100 rounded-2xl border-none outline-none text-stone-500 cursor-not-allowed"
                           />
                       </div>
 

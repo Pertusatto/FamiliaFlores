@@ -19,12 +19,16 @@ export const FamilyDirectory: React.FC<FamilyDirectoryProps> = ({ user }) => {
   useEffect(() => {
     // Only show Active ADMIN and FAMILIA users
     const fetchUsers = async () => {
-        const allUsers = await mockService.getUsers();
-        const visibleUsers = allUsers.filter(u => 
-            (u.role === UserRole.ADMIN || u.role === UserRole.FAMILIA) && 
-            u.status === UserStatus.ACTIVE
-        );
-        setUsers(visibleUsers);
+        try {
+            const allUsers = await mockService.getUsers();
+            const visibleUsers = allUsers.filter(u => 
+                (u.role === UserRole.ADMIN || u.role === UserRole.FAMILIA) && 
+                u.status === UserStatus.ACTIVE
+            );
+            setUsers(visibleUsers);
+        } catch (err) {
+            console.error('Error loading directory users:', err);
+        }
     };
     fetchUsers();
   }, []);
@@ -33,18 +37,24 @@ export const FamilyDirectory: React.FC<FamilyDirectoryProps> = ({ user }) => {
       e.preventDefault();
       if(!subject || !message) return;
       setFormStatus('SENDING');
-      await mockService.sendContactEmail(user.id, subject, message);
-      setFormStatus('SENT');
-      setTimeout(() => {
-          setSubject('');
-          setMessage('');
+      try {
+          await mockService.sendContactEmail(user.id, subject, message);
+          setFormStatus('SENT');
+          setTimeout(() => {
+              setSubject('');
+              setMessage('');
+              setFormStatus('IDLE');
+          }, 3000);
+      } catch (err) {
+          console.error('Error sending message:', err);
+          alert('Error al enviar el mensaje.');
           setFormStatus('IDLE');
-      }, 3000);
+      }
   };
 
   const filteredUsers = users.filter(u => 
-      u.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      u.email.toLowerCase().includes(searchTerm.toLowerCase())
+      (u.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
+      (u.email || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (

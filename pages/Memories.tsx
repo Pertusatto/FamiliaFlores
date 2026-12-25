@@ -3,6 +3,7 @@ import { User, Post, MediaType, Comment } from '../types';
 import { mockService } from '../services/mockService';
 import { Edit2, Trash2, Plus, Search, Heart, MessageSquare, Save, X, Image as ImageIcon, User as UserIcon } from 'lucide-react';
 import { RichText } from '../components/RichText';
+import { ShareButton } from '../components/ShareButton';
 
 interface MemoriesProps {
   user: User;
@@ -52,8 +53,12 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
   }, []);
 
   const refreshData = async () => {
-    const data = await mockService.getPosts();
-    setPosts(data.sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+    try {
+        const data = await mockService.getPosts();
+        setPosts(data.sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+    } catch (err) {
+        console.error('Error loading memories:', err);
+    }
   };
 
   const handleCreate = async () => {
@@ -66,7 +71,7 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
         title: formTitle,
         content: formContent,
         tags: formTags,
-        mediaUrl: formMediaUrl,
+        mediaUrl: formMediaUrl || '',
         mediaType: formMediaUrl ? formMediaType : undefined,
         date: new Date().toISOString(),
         isPublic: true,
@@ -74,9 +79,14 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
         comments: []
     };
 
-    await mockService.addPost(newPost);
-    resetForm();
-    refreshData();
+    try {
+        await mockService.addPost(newPost);
+        resetForm();
+        refreshData();
+    } catch (err) {
+        console.error('Error creating memory:', err);
+        alert('Error al publicar la memoria.');
+    }
   };
 
   const handleUpdate = async () => {
@@ -90,19 +100,29 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
         title: formTitle,
         content: formContent,
         tags: formTags,
-        mediaUrl: formMediaUrl,
+        mediaUrl: formMediaUrl || '',
         mediaType: formMediaUrl ? formMediaType : post.mediaType
     };
 
-    await mockService.updatePost(updatedPost);
-    resetForm();
-    refreshData();
+    try {
+        await mockService.updatePost(updatedPost);
+        resetForm();
+        refreshData();
+    } catch (err) {
+        console.error('Error updating memory:', err);
+        alert('Error al guardar cambios de la memoria.');
+    }
   };
 
   const handleDelete = async (id: string) => {
       if(window.confirm("¿Borrar esta memoria?")) {
-          await mockService.deletePost(id);
-          refreshData();
+          try {
+              await mockService.deletePost(id);
+              refreshData();
+          } catch (err) {
+              console.error('Error deleting memory:', err);
+              alert('Error al borrar la memoria.');
+          }
       }
   };
 
@@ -128,8 +148,12 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
   };
 
   const handleLike = async (postId: string) => {
-      await mockService.toggleLikePost(postId, user.id);
-      refreshData(); // Optimistic update would be better but this is fine for mock
+      try {
+          await mockService.toggleLikePost(postId, user.id);
+          refreshData();
+      } catch (err) {
+          console.error('Error toggling like:', err);
+      }
   };
 
   const handleComment = async (postId: string) => {
@@ -144,9 +168,14 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
           createdAt: new Date().toISOString()
       };
 
-      await mockService.addCommentToPost(postId, newComment);
-      setCommentInputs({...commentInputs, [postId]: ''});
-      refreshData();
+      try {
+          await mockService.addCommentToPost(postId, newComment);
+          setCommentInputs({...commentInputs, [postId]: ''});
+          refreshData();
+      } catch (err) {
+          console.error('Error adding comment:', err);
+          alert('Error al publicar comentario.');
+      }
   };
 
   const handleAddTag = () => {
@@ -163,10 +192,17 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
   const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
       if(e.target.files && e.target.files[0]) {
           const file = e.target.files[0];
-          const url = await mockService.uploadFile(file);
-          setFormMediaUrl(url);
-          if (file.type.startsWith('video')) setFormMediaType(MediaType.VIDEO);
-          else setFormMediaType(MediaType.PHOTO);
+          try {
+              const url = await mockService.uploadFile(file);
+              setFormMediaUrl(url);
+              if (file.type.startsWith('video')) setFormMediaType(MediaType.VIDEO);
+              else setFormMediaType(MediaType.PHOTO);
+          } catch (err) {
+              console.error('Error uploading media:', err);
+              alert('Error al subir archivo multimedia.');
+          } finally {
+              e.target.value = '';
+          }
       }
   };
 
@@ -266,7 +302,7 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
                               <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-zinc-300 rounded-xl cursor-pointer hover:bg-zinc-50 hover:border-zinc-400 transition-colors">
                                   <ImageIcon className="text-zinc-300 mb-2"/>
                                   <span className="text-xs text-zinc-400 font-bold">Subir Foto/Video</span>
-                                  <input type="file" className="hidden" accept="image/*" onChange={handleMediaUpload}/>
+                                  <input type="file" className="hidden" accept="image/*,video/*" onChange={handleMediaUpload}/>
                               </label>
                           )}
                       </div>
@@ -287,7 +323,7 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
                   <div className="flex justify-between items-start mb-6">
                       <div className="flex items-center space-x-3">
                           <div className="w-10 h-10 bg-amber-100 rounded-full flex items-center justify-center text-amber-700 font-bold">
-                              {post.authorName[0]}
+                              {(post.authorName || '?')[0]}
                           </div>
                           <div>
                               <span className="font-bold text-zinc-800 block">{post.authorName}</span>
@@ -325,15 +361,24 @@ export const Memories: React.FC<MemoriesProps> = ({ user }) => {
                   )}
 
                   <div className="border-t border-zinc-100 pt-6 flex flex-col gap-4">
-                      <div className="flex items-center gap-6">
-                          <button onClick={() => handleLike(post.id)} className={`flex items-center gap-2 text-sm font-bold ${post.likes?.includes(user.id) ? 'text-rose-500' : 'text-zinc-400 hover:text-rose-500'}`}>
-                              <Heart className={`w-5 h-5 ${post.likes?.includes(user.id) ? 'fill-rose-500' : ''}`}/>
-                              {post.likes?.length || 0}
-                          </button>
-                          <div className="flex items-center gap-2 text-sm font-bold text-zinc-400">
-                              <MessageSquare className="w-5 h-5"/>
-                              {post.comments?.length || 0}
+                      <div className="flex items-center justify-between gap-4">
+                          <div className="flex items-center gap-6">
+                              <button onClick={() => handleLike(post.id)} className={`flex items-center gap-2 text-sm font-bold ${post.likes?.includes(user.id) ? 'text-rose-500' : 'text-zinc-400 hover:text-rose-500'}`}>
+                                  <Heart className={`w-5 h-5 ${post.likes?.includes(user.id) ? 'fill-rose-500' : ''}`}/>
+                                  {post.likes?.length || 0}
+                              </button>
+                              <div className="flex items-center gap-2 text-sm font-bold text-zinc-400">
+                                  <MessageSquare className="w-5 h-5"/>
+                                  {post.comments?.length || 0}
+                              </div>
                           </div>
+                          <ShareButton
+                              variant="pill"
+                              title={post.title}
+                              text={`${post.content}${post.mediaUrl ? `\n\nMultimedia: ${post.mediaUrl}` : ''}`}
+                              url={post.mediaUrl || undefined}
+                              label="Compartir"
+                          />
                       </div>
 
                       {/* Comments Section */}

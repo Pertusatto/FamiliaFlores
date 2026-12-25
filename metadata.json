@@ -1,5 +1,8 @@
 {
   "name": "Familia Flores Portal",
   "description": "Portal privado para la Familia Flores: Genealogía, Recuerdos y Gestión de Estancias en Los Vélez.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

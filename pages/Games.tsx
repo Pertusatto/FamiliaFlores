@@ -58,29 +58,38 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
   const [gameStatus, setGameStatus] = useState<'IDLE' | 'PLAYING' | 'FINISHED'>('IDLE');
 
   useEffect(() => {
-    mockService.getLeaderboard().then(setLeaderboard);
-    mockService.getTreeMembers().then(setTreeMembers);
-    mockService.getGlobalSettings().then(setGlobalSettings);
+    mockService.getLeaderboard().then(setLeaderboard).catch(() => {});
+    mockService.getTreeMembers().then(setTreeMembers).catch(() => {});
+    mockService.getGlobalSettings().then(setGlobalSettings).catch(() => {});
   }, []);
 
   // --- GENERAL FUNCTIONS ---
   const saveScore = async (score: number, type: GameType) => {
-      await mockService.addScore({
-          userId: user.id,
-          userName: user.name,
-          score: score,
-          gameType: type,
-          date: new Date().toISOString()
-      });
-      const lb = await mockService.getLeaderboard();
-      setLeaderboard(lb);
+      try {
+          await mockService.addScore({
+              userId: user.id,
+              userName: user.name,
+              score: score,
+              gameType: type,
+              date: new Date().toISOString()
+          });
+          const lb = await mockService.getLeaderboard();
+          setLeaderboard(lb);
+      } catch (err) {
+          console.error('Error saving score:', err);
+      }
   };
 
   const handleDeleteScore = async (id: string) => {
       if(window.confirm("¿Eliminar este resultado?")) {
-          await mockService.deleteScore(id);
-          const lb = await mockService.getLeaderboard();
-          setLeaderboard(lb);
+          try {
+              await mockService.deleteScore(id);
+              const lb = await mockService.getLeaderboard();
+              setLeaderboard(lb);
+          } catch (err) {
+              console.error('Error deleting score:', err);
+              alert('Error al eliminar resultado.');
+          }
       }
   };
 
@@ -114,7 +123,13 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
           }
       }
 
-      setTriviaQuestions(shuffle(newQuestions).slice(0, 5));
+      const selectedQuestions = shuffle(newQuestions).slice(0, 5);
+      if (selectedQuestions.length === 0) {
+          alert("No hay suficientes datos en el árbol genealógico (fotos o lugares de nacimiento) para iniciar la Trivia.");
+          return;
+      }
+
+      setTriviaQuestions(selectedQuestions);
       setTriviaIndex(0);
       setTriviaScore(0);
       setGameStatus('PLAYING');
@@ -188,7 +203,8 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
       if (!firstCard) {
           setFirstCard(id);
       } else {
-          setMemoryFlips(prev => prev + 1);
+          const nextFlips = memoryFlips + 1;
+          setMemoryFlips(nextFlips);
           const first = memoryCards.find(c => c.id === firstCard);
           
           if (first && first.memberId === clickedCard.memberId) {
@@ -199,7 +215,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
               // Check Win
               const allMatched = memoryCards.every(c => c.id === id || c.id === firstCard || c.isMatched);
               if (allMatched) {
-                  const finalScore = Math.max(100 - (memoryFlips * 5), 10); 
+                  const finalScore = Math.max(100 - (nextFlips * 5), 10); 
                   setTimeout(() => {
                       setGameStatus('FINISHED');
                       saveScore(finalScore, 'MEMORY');
@@ -452,7 +468,7 @@ export const Games: React.FC<GamesProps> = ({ user }) => {
            {activeTab === 'LEADERBOARD' && renderLeaderboard()}
 
            {/* GAME: TRIVIA */}
-           {activeTab === 'TRIVIA' && gameStatus === 'PLAYING' && (
+           {activeTab === 'TRIVIA' && gameStatus === 'PLAYING' && triviaQuestions[triviaIndex] && (
                <div className="max-w-2xl mx-auto bg-white rounded-[2.5rem] p-10 border border-zinc-100 shadow-xl">
                    <div className="flex justify-between mb-6">
                        <span className="text-xs font-bold text-rose-500 uppercase tracking-widest">Pregunta {triviaIndex + 1} / {triviaQuestions.length}</span>

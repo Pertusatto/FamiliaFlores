@@ -3,6 +3,7 @@ import { UserRole, User, LosVelezContent } from '../types';
 import { mockService } from '../services/mockService';
 import { Edit3, Save, X, Image as ImageIcon, Search, Plus, Trash2 } from 'lucide-react';
 import { RichText } from '../components/RichText';
+import { ShareButton } from '../components/ShareButton';
 
 interface LosVelezProps {
   user: User;
@@ -25,21 +26,37 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
   }, []);
 
   const refreshContent = async () => {
-      const data = await mockService.getVelezContent();
-      setContent(data);
-      setEditData(data);
+      try {
+          const data = await mockService.getVelezContent();
+          setContent(data);
+          setEditData(data);
+      } catch (err) {
+          console.error('Error loading Los Velez content:', err);
+      }
   };
 
   const handleSave = async () => {
-    await mockService.updateVelezContent(editData);
-    setContent(editData);
-    setIsEditing(false);
+    try {
+        await mockService.updateVelezContent(editData);
+        setContent(editData);
+        setIsEditing(false);
+    } catch (err) {
+        console.error(err);
+        alert('Error al guardar cambios.');
+    }
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      const url = await mockService.uploadFile(e.target.files[0]);
-      setEditData({...editData, heroImage: url});
+      try {
+          const url = await mockService.uploadFile(e.target.files[0]);
+          setEditData({...editData, heroImage: url});
+      } catch (err) {
+          console.error(err);
+          alert('Error al subir la imagen.');
+      } finally {
+          e.target.value = '';
+      }
     }
   };
 
@@ -56,9 +73,9 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
       setEditData({ ...editData, highlights: newHighlights });
   };
 
-  const filteredHighlights = (isEditing ? editData.highlights : content.highlights).filter(h => 
-    h.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    h.desc.toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredHighlights = (isEditing ? editData.highlights : content.highlights || []).filter(h => 
+    (h.title || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (h.desc || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
@@ -105,7 +122,17 @@ export const LosVelez: React.FC<LosVelezProps> = ({ user }) => {
         {/* Info Text */}
         <div className="space-y-8">
            <div className="bg-rose-50 p-10 rounded-[2.5rem]">
-              <h2 className="text-2xl font-serif font-bold text-zinc-900 mb-6">Historia y Legado</h2>
+              <div className="flex items-center justify-between gap-4 mb-6">
+                  <h2 className="text-2xl font-serif font-bold text-zinc-900">Historia y Legado</h2>
+                  {!isEditing && (
+                      <ShareButton
+                          variant="pill"
+                          title={content.title || 'Los Vélez'}
+                          text={content.description || 'Descubre Los Vélez y el legado de la Familia Flores.'}
+                          label="Compartir"
+                      />
+                  )}
+              </div>
               {isEditing ? (
                 <textarea 
                   value={editData.description}

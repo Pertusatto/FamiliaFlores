@@ -239,7 +239,9 @@ export interface Podcast {
   id: string;
   title: string;
   topic: string;
-  audioBase64: string;
+  audioBase64?: string;
+  audioUrl?: string;
+  script?: string;
   createdAt: string;
   createdBy: string;
 }

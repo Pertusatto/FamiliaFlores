@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserRole, UserStatus, User } from '../types';
 import { mockService } from '../services/mockService';
-import { authService } from '../services/authService';
+import { authService, getAuthErrorMessage } from '../services/authService';
 import { X, UserPlus, KeyRound, Mail, User as UserIcon, Loader2, Globe, Image as ImageIcon, CheckCircle, ArrowLeft, RefreshCw, LogIn } from 'lucide-react';
 
 interface LoginProps {
@@ -36,12 +36,18 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
   const [forgotEmail, setForgotEmail] = useState('');
 
   useEffect(() => {
-    mockService.getLogoUrl().then(setLogoUrl);
+    mockService.getLogoUrl().then(setLogoUrl).catch(() => {});
   }, []);
 
-  const handleLoginSuccess = (user: User) => {
+  const handleLoginSuccess = async (user: User) => {
       if (user.status === UserStatus.SUSPENDED) {
+          await authService.logout().catch(() => {});
           setError('Tu cuenta ha sido suspendida temporalmente. Contacta al administrador.');
+          return;
+      }
+      if (user.status === UserStatus.PENDING) {
+          await authService.logout().catch(() => {});
+          setError('Tu cuenta está pendiente de aprobación por el administrador.');
           return;
       }
       onLogin(user);
@@ -52,14 +58,13 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
       setError('');
       try {
           const user = await authService.loginWithGoogle();
-          handleLoginSuccess(user);
+          await handleLoginSuccess(user);
       } catch (err: any) {
           console.error(err);
-          if(err.code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.' || err.message?.includes('api-key-not-valid')) {
-             setError("Error de configuración: API Key inválida. Contacte al administrador.");
-          } else {
-             setError('Error al iniciar sesión con Google.');
+          if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+              return;
           }
+          setError(getAuthErrorMessage(err));
       } finally {
           setLoading(false);
       }
@@ -71,10 +76,13 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
       setModalMessage(null);
       try {
           const user = await authService.loginWithGoogle();
-          handleLoginSuccess(user);
+          await handleLoginSuccess(user);
       } catch (err: any) {
           console.error(err);
-          setModalMessage({ type: 'error', text: 'Error al conectar con Google.' });
+          if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+              return;
+          }
+          setModalMessage({ type: 'error', text: getAuthErrorMessage(err) });
       } finally {
           setLoading(false);
       }
@@ -84,40 +92,18 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
     e.preventDefault();
     setLoading(true);
     setError('');
-    
+
     try {
-        // TRY FIREBASE FIRST
-        try {
-            const user = await authService.loginWithEmail(email, password);
-            handleLoginSuccess(user);
+        const user = await authService.loginWithEmail(email, password);
+        await handleLoginSuccess(user);
+    } catch (firebaseErr: any) {
+        if (firebaseErr?.message === 'auth/email-not-verified') {
+            setVerificationEmail(email);
+            setShowVerification(true);
             return;
-        } catch (firebaseErr: any) {
-            // Handle verification error specifically
-            if (firebaseErr.message === 'auth/email-not-verified') {
-                setVerificationEmail(email);
-                setShowVerification(true);
-                setLoading(false);
-                return;
-            }
-
-            if (firebaseErr.code === 'auth/invalid-credential' || firebaseErr.code === 'auth/user-not-found' || firebaseErr.code === 'auth/wrong-password') {
-               setError('Contraseña o correo incorrectos');
-               setLoading(false);
-               return;
-            } 
-            
-            console.warn("Firebase Auth Error:", firebaseErr);
         }
-
-        // FALLBACK TO MOCK SERVICE (Only if Firebase failed for non-credential reasons)
-        const user = await mockService.login(email, password);
-        if (user) {
-          handleLoginSuccess(user);
-        } else {
-          setError('Contraseña o correo incorrectos');
-        }
-    } catch (err) {
-        setError('Error de conexión.');
+        console.warn("Firebase Auth Error:", firebaseErr);
+        setError(getAuthErrorMessage(firebaseErr));
     } finally {
         setLoading(false);
     }
@@ -127,11 +113,18 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
     e.preventDefault();
     if(!reqName || !reqEmail || !reqPassword) return;
 
+    if(reqPassword.length < 6) {
+        setModalMessage({ type: 'error', text: 'La contraseña debe tener al menos 6 caracteres.' });
+        return;
+    }
+
     if(reqPassword !== reqConfirmPassword) {
         setModalMessage({ type: 'error', text: 'Las contraseñas no coinciden.' });
         return;
     }
 
+    setLoading(true);
+    setModalMessage(null);
     try {
         let avatarUrl = '';
         if (reqPhoto) {
@@ -143,39 +136,24 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
              }
         }
 
-        // Try Firebase Registration
+        // Firebase Registration
         await authService.register(reqName, reqEmail, reqPassword, reqRole, avatarUrl);
-        
-        // On success, show verification screen
+
+        // Save credentials temporarily for optional resend
+        const registeredEmail = reqEmail.trim();
+        const registeredPassword = reqPassword;
         closeModal();
-        setVerificationEmail(reqEmail);
-        // We set password in state temporarily to allow resend if needed
-        setEmail(reqEmail);
-        setPassword(reqPassword);
+        setVerificationEmail(registeredEmail);
+        setEmail(registeredEmail);
+        setPassword(registeredPassword);
+        setResendStatus('');
         setShowVerification(true);
-        
     } catch (err: any) {
         console.error("Registration failed:", err);
-        if (err.code === 'auth/email-already-in-use') {
-             setModalMessage({ type: 'error', text: 'El correo ya está registrado. ¿Iniciar sesión?' });
-             return;
-        }
-        
-        // General error
-        setModalMessage({ type: 'error', text: 'Error al crear cuenta: ' + (err.message || 'Intente de nuevo.') });
-        
-        /* 
-           NOTE: Fallback to "Demo Mode" (mockService.addUser) is disabled here to prevent 
-           creating zombie users in Firestore when Auth fails. 
-           If you are running without Firebase, enable the Mock Service fallback explicitly.
-        */
+        setModalMessage({ type: 'error', text: getAuthErrorMessage(err) });
+    } finally {
+        setLoading(false);
     }
-
-    setReqName('');
-    setReqEmail('');
-    setReqPassword('');
-    setReqConfirmPassword('');
-    setReqPhoto(null);
   };
 
   const handleResendVerification = async () => {
@@ -183,12 +161,15 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
           setResendStatus("Ingresa tu contraseña en el login para reenviar.");
           return;
       }
+      setLoading(true);
       setResendStatus("Enviando...");
       try {
           await authService.resendVerificationEmail(verificationEmail, password);
           setResendStatus("¡Correo enviado de nuevo!");
-      } catch (e) {
-          setResendStatus("Error al reenviar. Intenta iniciar sesión de nuevo.");
+      } catch (e: any) {
+          setResendStatus(getAuthErrorMessage(e) || "Error al reenviar. Intenta iniciar sesión de nuevo.");
+      } finally {
+          setLoading(false);
       }
   };
 
@@ -196,16 +177,16 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
     e.preventDefault();
     if (!forgotEmail) return;
 
+    setLoading(true);
+    setModalMessage(null);
     try {
         await authService.resetPassword(forgotEmail);
         setModalMessage({ type: 'success', text: 'Si el correo existe, recibirás un enlace para restablecer tu contraseña.' });
     } catch (err: any) {
         console.error(err);
-        if (err.code === 'auth/invalid-email') {
-             setModalMessage({ type: 'error', text: 'Correo electrónico inválido.' });
-        } else {
-             setModalMessage({ type: 'error', text: 'Hubo un error al enviar la solicitud.' });
-        }
+        setModalMessage({ type: 'error', text: getAuthErrorMessage(err) });
+    } finally {
+        setLoading(false);
     }
   };
 
@@ -258,9 +239,10 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                       </button>
                       <button 
                         onClick={handleResendVerification}
-                        className="w-full bg-white border border-stone-200 text-stone-600 py-3 rounded-2xl font-bold hover:bg-stone-50 transition-colors flex items-center justify-center"
+                        disabled={loading}
+                        className="w-full bg-white border border-stone-200 text-stone-600 py-3 rounded-2xl font-bold hover:bg-stone-50 transition-colors flex items-center justify-center disabled:opacity-50"
                       >
-                          <RefreshCw className="w-4 h-4 mr-2"/> Reenviar Correo
+                          <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`}/> Reenviar Correo
                       </button>
                   </div>
                   {resendStatus && <p className="text-xs text-rose-500 font-bold mt-4">{resendStatus}</p>}
@@ -298,8 +280,11 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                     />
                     </div>
 
-                    {error && <div className="text-emerald-700 bg-emerald-50 p-4 rounded-xl text-sm text-center font-bold border border-emerald-100">{error}</div>}
-                    {error && !error.includes('creada') && <div className="text-red-700 bg-red-50 p-4 rounded-xl text-sm text-center font-bold border border-red-100 -mt-10">{error}</div>}
+                    {error && (
+                        <div className={`p-4 rounded-xl text-sm text-center font-bold border ${error.includes('creada') ? 'text-emerald-700 bg-emerald-50 border-emerald-100' : 'text-red-700 bg-red-50 border-red-100'}`}>
+                            {error}
+                        </div>
+                    )}
 
 
                     <button
@@ -349,7 +334,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
       
       {/* Request Account Modal */}
       {showRequestModal && (
-          <div className="absolute inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
+          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
               <div className="bg-white w-full max-w-sm rounded-[2.5rem] p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
                   <button onClick={closeModal} className="absolute top-6 right-6 text-stone-400 hover:text-stone-800"><X size={20}/></button>
                   
@@ -443,8 +428,8 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                               </label>
                           </div>
 
-                          <button type="submit" className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-black transition-colors shadow-lg">
-                              Registrarse
+                          <button type="submit" disabled={loading} className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-black transition-colors shadow-lg disabled:opacity-50 flex items-center justify-center">
+                              {loading ? <Loader2 className="animate-spin w-5 h-5"/> : 'Registrarse'}
                           </button>
                       </form>
 
@@ -475,7 +460,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
 
       {/* Forgot Password Modal */}
       {showForgotModal && (
-          <div className="absolute inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
+          <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-sm flex items-center justify-center p-4 animate-[fadeIn_0.2s_ease-out]">
               <div className="bg-white w-full max-w-sm rounded-[2.5rem] p-8 shadow-2xl relative">
                   <button onClick={closeModal} className="absolute top-6 right-6 text-stone-400 hover:text-stone-800"><X size={20}/></button>
                   <div className="text-center mb-6">
@@ -508,8 +493,8 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
                                   className="w-full pl-12 pr-4 py-3 bg-stone-50 rounded-xl border-none focus:ring-2 focus:ring-rose-200 outline-none"
                               />
                           </div>
-                          <button type="submit" className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-black transition-colors">
-                              Recordar Contraseña
+                          <button type="submit" disabled={loading} className="w-full py-3 bg-stone-900 text-white rounded-xl font-bold hover:bg-black transition-colors disabled:opacity-50 flex items-center justify-center">
+                              {loading ? <Loader2 className="animate-spin w-5 h-5"/> : 'Recordar Contraseña'}
                           </button>
                       </form>
                   )}

@@ -635,23 +635,35 @@ class LocalService implements IDataService {
 class FirestoreDataService implements IDataService {
   
   private async getCollection<T>(collectionName: string): Promise<T[]> {
-    const querySnapshot = await getDocs(collection(db, collectionName));
-    return querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as T));
+    try {
+      const querySnapshot = await getDocs(collection(db, collectionName));
+      return querySnapshot.docs.map(d => ({ ...d.data(), id: d.id } as T));
+    } catch (e) {
+      console.warn(`Firestore getCollection("${collectionName}") failed:`, e);
+      return [];
+    }
   }
 
   private async getDocument<T>(collectionName: string, docId: string, defaultValue: T): Promise<T> {
-    const docRef = doc(db, collectionName, docId);
-    const docSnap = await getDoc(docRef);
-    if (docSnap.exists()) {
-      return { id: docSnap.id, ...docSnap.data() } as T;
+    try {
+      const docRef = doc(db, collectionName, docId);
+      const docSnap = await getDoc(docRef);
+      if (docSnap.exists()) {
+        return { ...defaultValue, id: docSnap.id, ...docSnap.data() } as T;
+      }
+    } catch (e) {
+      console.warn(`Firestore getDocument("${collectionName}/${docId}") failed:`, e);
     }
     return defaultValue;
   }
 
   async uploadFile(file: File, onProgress?: (progress: number) => void): Promise<string> {
-      const storageRef = ref(storage, `uploads/${Date.now()}_${file.name}`);
-      
-      // Use uploadBytesResumable instead of uploadBytes for better handling of larger files and potential interruptions
+      const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB cap to keep Storage/egress costs controlled
+      if (file.size > MAX_UPLOAD_BYTES) {
+          throw new Error("El archivo supera el límite máximo de 15 MB para controlar los costes de almacenamiento.");
+      }
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const storageRef = ref(storage, `uploads/${Date.now()}_${safeName}`);
       const uploadTask = uploadBytesResumable(storageRef, file);
       
       return new Promise((resolve, reject) => {
@@ -665,8 +677,12 @@ class FirestoreDataService implements IDataService {
                   reject(error);
               },
               async () => {
-                  const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-                  resolve(downloadURL);
+                  try {
+                    const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+                    resolve(downloadURL);
+                  } catch (err) {
+                    reject(err);
+                  }
               }
           );
       });
@@ -674,11 +690,11 @@ class FirestoreDataService implements IDataService {
 
   async getLogoUrl() { 
       const settings = await this.getDocument<{url: string}>('settings', 'logo', { url: DEFAULT_LOGO });
-      return settings.url;
+      return settings.url || DEFAULT_LOGO;
   }
   
   async updateLogoUrl(url: string) { 
-      await setDoc(doc(db, 'settings', 'logo'), { url }, { merge: true });
+      await setDoc(doc(db, 'settings', 'logo'), sanitize({ url }), { merge: true });
   }
 
   async getGlobalSettings() { 
@@ -686,20 +702,24 @@ class FirestoreDataService implements IDataService {
   }
   
   async updateGlobalSettings(settings: GlobalSettings) { 
-      await setDoc(doc(db, 'settings', 'global'), settings, { merge: true });
+      const payload = {
+        ...sanitize(settings),
+        backgroundImage: settings.backgroundImage ?? '',
+      };
+      await setDoc(doc(db, 'settings', 'global'), payload, { merge: true });
   }
   
-  async login(email: string, password?: string) {
+  async login(_email: string, _password?: string) {
       return undefined; // Handled by authService
   }
 
   async getUsers() { return await this.getCollection<User>('users'); }
-  async addUser(user: User) { await setDoc(doc(db, 'users', user.id), user); }
+  async addUser(user: User) { await setDoc(doc(db, 'users', user.id), sanitize(user)); }
   async deleteUser(id: string) { await deleteDoc(doc(db, 'users', id)); }
-  async updateUser(user: Partial<User> & { id: string }) { await updateDoc(doc(db, 'users', user.id), user); }
-  async updateUserStatus(id: string, status: UserStatus) { await updateDoc(doc(db, 'users', id), { status }); }
-  async updateUserRole(id: string, role: UserRole) { await updateDoc(doc(db, 'users', id), { role }); }
-  async updateUserAvatar(id: string, avatar: string) { await updateDoc(doc(db, 'users', id), { avatar }); }
+  async updateUser(user: Partial<User> & { id: string }) { await setDoc(doc(db, 'users', user.id), sanitize(user), { merge: true }); }
+  async updateUserStatus(id: string, status: UserStatus) { await setDoc(doc(db, 'users', id), { status }, { merge: true }); }
+  async updateUserRole(id: string, role: UserRole) { await setDoc(doc(db, 'users', id), { role }, { merge: true }); }
+  async updateUserAvatar(id: string, avatar: string) { await setDoc(doc(db, 'users', id), { avatar }, { merge: true }); }
   
   async toggleNewsletterSubscription(id: string) { 
       const userRef = doc(db, 'users', id);
@@ -709,21 +729,19 @@ class FirestoreDataService implements IDataService {
           await updateDoc(userRef, { newsletterSubscribed: !userData.newsletterSubscribed });
       }
   }
-  async verifyUserEmail(id: string) { await updateDoc(doc(db, 'users', id), { emailVerified: true }); }
+  async verifyUserEmail(id: string) { await setDoc(doc(db, 'users', id), { emailVerified: true }, { merge: true }); }
 
   async sendContactEmail(fromUserId: string, subject: string, message: string) {
-      const user = await this.getDocument<User>('users', fromUserId, { } as User);
-      if (user) {
-          await addDoc(collection(db, 'messages'), {
-              fromUserId: user.id,
-              fromUserName: user.name,
-              fromUserEmail: user.email,
-              subject,
-              message,
-              date: new Date().toISOString(),
-              read: false
-          });
-      }
+      const user = await this.getDocument<User>('users', fromUserId, { id: fromUserId, name: 'Usuario', email: '' } as User);
+      await addDoc(collection(db, 'messages'), sanitize({
+          fromUserId: user.id || fromUserId,
+          fromUserName: user.name || 'Usuario',
+          fromUserEmail: user.email || '',
+          subject,
+          message,
+          date: new Date().toISOString(),
+          read: false
+      }));
       return true;
   }
 
@@ -732,11 +750,11 @@ class FirestoreDataService implements IDataService {
   async sendAdminNotification(subject: string, message: string) { console.log(`[FIRESTORE ADMIN NOTIF] ${subject}: ${message}`); }
 
   generateNewsletterPreview() { return "Previsualización no disponible en modo Firestore sin Cloud Functions."; }
-  async sendMonthlyNewsletter(customContent?: string) { return { success: true, count: 0 }; }
+  async sendMonthlyNewsletter(_customContent?: string) { return { success: true, count: 0 }; }
 
   async getAnnouncements() { return await this.getCollection<Announcement>('announcements'); }
-  async addAnnouncement(ann: Announcement) { await setDoc(doc(db, 'announcements', ann.id), ann); }
-  async updateAnnouncement(id: string, message: string, title: string) { await updateDoc(doc(db, 'announcements', id), { message, title }); }
+  async addAnnouncement(ann: Announcement) { await setDoc(doc(db, 'announcements', ann.id), sanitize(ann)); }
+  async updateAnnouncement(id: string, message: string, title: string) { await updateDoc(doc(db, 'announcements', id), sanitize({ message, title })); }
   async deleteAnnouncement(id: string) { await deleteDoc(doc(db, 'announcements', id)); }
 
   async getBulletins() { 
@@ -745,25 +763,23 @@ class FirestoreDataService implements IDataService {
   }
   
   async addBulletin(bulletin: Bulletin) { 
-      const payload = sanitize(bulletin);
-      await setDoc(doc(db, 'bulletins', bulletin.id), payload); 
+      await setDoc(doc(db, 'bulletins', bulletin.id), sanitize(bulletin)); 
   }
   
   async updateBulletin(bulletin: Bulletin) { 
-      const payload = sanitize(bulletin);
-      await updateDoc(doc(db, 'bulletins', bulletin.id), payload); 
+      await updateDoc(doc(db, 'bulletins', bulletin.id), sanitize(bulletin)); 
   }
   
   async deleteBulletin(id: string) { await deleteDoc(doc(db, 'bulletins', id)); }
 
   async getBookings() { return await this.getCollection<Booking>('bookings'); }
-  async addBooking(booking: Booking) { await setDoc(doc(db, 'bookings', booking.id), booking); }
+  async addBooking(booking: Booking) { await setDoc(doc(db, 'bookings', booking.id), sanitize(booking)); }
   async updateBookingStatus(id: string, status: BookingStatus) { await updateDoc(doc(db, 'bookings', id), { status }); }
-  async updateBooking(booking: Booking) { await updateDoc(doc(db, 'bookings', booking.id), booking); }
+  async updateBooking(booking: Booking) { await setDoc(doc(db, 'bookings', booking.id), sanitize(booking)); }
   async deleteBooking(id: string) { await deleteDoc(doc(db, 'bookings', id)); }
 
   async getRoomDetails() { return await this.getCollection<RoomDetail>('room_details'); }
-  async updateRoomDetails(details: RoomDetail) { await setDoc(doc(db, 'room_details', details.id), details); }
+  async updateRoomDetails(details: RoomDetail) { await setDoc(doc(db, 'room_details', details.id), sanitize(details)); }
   async deleteRoomDetail(id: string) { await deleteDoc(doc(db, 'room_details', id)); }
 
   async getEstanciasInfo() { 
@@ -775,8 +791,9 @@ class FirestoreDataService implements IDataService {
   }
 
   async getTreeMembers() { return await this.getCollection<TreeMember>('tree_members'); }
-  async addTreeMember(member: TreeMember) { await setDoc(doc(db, 'tree_members', member.id), member); }
-  async updateTreeMember(member: TreeMember) { await updateDoc(doc(db, 'tree_members', member.id), member); }
+  async addTreeMember(member: TreeMember) { await setDoc(doc(db, 'tree_members', member.id), sanitize(member)); }
+  // Full document replace so unsetting optional relation fields (fatherId/motherId/spouseId) removes them in Firestore
+  async updateTreeMember(member: TreeMember) { await setDoc(doc(db, 'tree_members', member.id), sanitize(member)); }
   async deleteTreeMember(id: string) { await deleteDoc(doc(db, 'tree_members', id)); }
   
   async getHierarchicalTree(direction: 'DESCENDANTS' | 'ANCESTORS' = 'DESCENDANTS', focusId?: string) {
@@ -784,43 +801,53 @@ class FirestoreDataService implements IDataService {
       return buildHierarchy(members, direction, focusId);
   }
 
-  async getHistoricalEvents() { return MOCK_HISTORY; } // Usually this would be static or from a config collection
+  async getHistoricalEvents() { return MOCK_HISTORY; }
 
   async getFolders() { return await this.getCollection<MediaFolder>('folders'); }
-  async addFolder(folder: MediaFolder) { await setDoc(doc(db, 'folders', folder.id), folder); }
-  async updateFolder(folder: MediaFolder) { await updateDoc(doc(db, 'folders', folder.id), folder); }
+  async addFolder(folder: MediaFolder) { await setDoc(doc(db, 'folders', folder.id), sanitize(folder)); }
+  async updateFolder(folder: MediaFolder) { await setDoc(doc(db, 'folders', folder.id), sanitize(folder)); }
   async deleteFolder(id: string) { 
-      // Should delete sub-media too but kept simple for now
+      const folderMedia = await this.getMedia(id);
+      await Promise.all(folderMedia.map(m => deleteDoc(doc(db, 'media', m.id))));
       await deleteDoc(doc(db, 'folders', id)); 
   }
 
   async getMedia(folderId?: string) { 
       if (folderId) {
-          const q = query(collection(db, 'media'), where('folderId', '==', folderId));
-          const querySnapshot = await getDocs(q);
-          return querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as MediaItem));
+          try {
+            const q = query(collection(db, 'media'), where('folderId', '==', folderId));
+            const querySnapshot = await getDocs(q);
+            return querySnapshot.docs.map(d => ({ ...d.data(), id: d.id } as MediaItem));
+          } catch (e) {
+            console.warn('Firestore getMedia failed:', e);
+            return [];
+          }
       }
       return await this.getCollection<MediaItem>('media');
   }
   async getAllMedia() { return await this.getCollection<MediaItem>('media'); }
-  async addMedia(item: MediaItem) { await setDoc(doc(db, 'media', item.id), item); }
-  async updateMedia(item: MediaItem) { await updateDoc(doc(db, 'media', item.id), item); }
+  async addMedia(item: MediaItem) { await setDoc(doc(db, 'media', item.id), sanitize(item)); }
+  async updateMedia(item: MediaItem) { await setDoc(doc(db, 'media', item.id), sanitize(item)); }
   async deleteMedia(id: string) { await deleteDoc(doc(db, 'media', id)); }
   async getMediaByUrl(url: string) {
-      const q = query(collection(db, 'media'), where('url', '==', url), limit(1));
-      const querySnapshot = await getDocs(q);
-      if (!querySnapshot.empty) {
-          return { id: querySnapshot.docs[0].id, ...querySnapshot.docs[0].data() } as MediaItem;
+      try {
+        const q = query(collection(db, 'media'), where('url', '==', url), limit(1));
+        const querySnapshot = await getDocs(q);
+        if (!querySnapshot.empty) {
+            return { id: querySnapshot.docs[0].id, ...querySnapshot.docs[0].data() } as MediaItem;
+        }
+      } catch (e) {
+        console.warn('Firestore getMediaByUrl failed:', e);
       }
       return undefined;
   }
 
   async getVelezContent() { return await this.getDocument<LosVelezContent>('settings', 'velez', INITIAL_VELEZ_CONTENT); }
-  async updateVelezContent(content: LosVelezContent) { await setDoc(doc(db, 'settings', 'velez'), content); }
+  async updateVelezContent(content: LosVelezContent) { await setDoc(doc(db, 'settings', 'velez'), sanitize(content)); }
 
-  async getPosts(role?: UserRole) { return await this.getCollection<Post>('posts'); }
-  async addPost(post: Post) { await setDoc(doc(db, 'posts', post.id), post); }
-  async updatePost(post: Post) { await updateDoc(doc(db, 'posts', post.id), post); }
+  async getPosts(_role?: UserRole) { return await this.getCollection<Post>('posts'); }
+  async addPost(post: Post) { await setDoc(doc(db, 'posts', post.id), sanitize(post)); }
+  async updatePost(post: Post) { await setDoc(doc(db, 'posts', post.id), sanitize(post)); }
   async deletePost(id: string) { await deleteDoc(doc(db, 'posts', id)); }
   async toggleLikePost(postId: string, userId: string) {
       const postRef = doc(db, 'posts', postId);
@@ -839,7 +866,7 @@ class FirestoreDataService implements IDataService {
       if (postSnap.exists()) {
           const post = postSnap.data() as Post;
           const comments = post.comments || [];
-          comments.push(comment);
+          comments.push(sanitize(comment));
           await updateDoc(postRef, { comments });
       }
   }
@@ -848,49 +875,54 @@ class FirestoreDataService implements IDataService {
       const results = await this.getCollection<QuizResult>('scores');
       return results.sort((a,b) => b.score - a.score);
   }
-  async addScore(result: QuizResult) { await addDoc(collection(db, 'scores'), result); }
+  async addScore(result: QuizResult) { await addDoc(collection(db, 'scores'), sanitize(result)); }
   async deleteScore(id: string) { await deleteDoc(doc(db, 'scores', id)); }
 
   async getPodcasts() { 
       const pods = await this.getCollection<Podcast>('podcasts');
       return pods.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
-  async addPodcast(podcast: Podcast) { await setDoc(doc(db, 'podcasts', podcast.id), podcast); }
+  async addPodcast(podcast: Podcast) { await setDoc(doc(db, 'podcasts', podcast.id), sanitize(podcast)); }
   async deletePodcast(id: string) { await deleteDoc(doc(db, 'podcasts', id)); }
 
   async getFundacionBlocks() { 
       const blocks = await this.getCollection<FundacionBlock>('fundacion');
       return blocks.sort((a,b) => a.order - b.order);
   }
-  async addFundacionBlock(block: FundacionBlock) { await setDoc(doc(db, 'fundacion', block.id), block); }
-  async updateFundacionBlock(block: FundacionBlock) { await updateDoc(doc(db, 'fundacion', block.id), block); }
+  async addFundacionBlock(block: FundacionBlock) { await setDoc(doc(db, 'fundacion', block.id), sanitize(block)); }
+  async updateFundacionBlock(block: FundacionBlock) { await setDoc(doc(db, 'fundacion', block.id), sanitize(block)); }
   async deleteFundacionBlock(id: string) { await deleteDoc(doc(db, 'fundacion', id)); }
 
   async getFundacionProjects() { return await this.getCollection<FundacionProject>('projects'); }
-  async addFundacionProject(project: FundacionProject) { await setDoc(doc(db, 'projects', project.id), project); }
-  async updateFundacionProject(project: FundacionProject) { await updateDoc(doc(db, 'projects', project.id), project); }
+  async addFundacionProject(project: FundacionProject) { await setDoc(doc(db, 'projects', project.id), sanitize(project)); }
+  async updateFundacionProject(project: FundacionProject) { await setDoc(doc(db, 'projects', project.id), sanitize(project)); }
   async deleteFundacionProject(id: string) { await deleteDoc(doc(db, 'projects', id)); }
 
   async getPartners() { return await this.getCollection<Partner>('partners'); }
-  async addPartner(partner: Partner) { await setDoc(doc(db, 'partners', partner.id), partner); }
+  async addPartner(partner: Partner) { await setDoc(doc(db, 'partners', partner.id), sanitize(partner)); }
   async deletePartner(id: string) { await deleteDoc(doc(db, 'partners', id)); }
 
-  async logVisit(visit: VisitLog) { await addDoc(collection(db, 'visits'), visit); }
+  async logVisit(visit: VisitLog) { await addDoc(collection(db, 'visits'), sanitize(visit)); }
   async getVisits() { return await this.getCollection<VisitLog>('visits'); }
   
   async getVisitStats() {
-      const coll = collection(db, 'visits');
-      const snapshot = await getCountFromServer(coll);
-      
-      const today = new Date();
-      today.setHours(0,0,0,0);
-      const qToday = query(coll, where('timestamp', '>=', today.toISOString()));
-      const snapshotToday = await getCountFromServer(qToday);
-      
-      return { 
-          total: snapshot.data().count, 
-          today: snapshotToday.data().count 
-      };
+      try {
+        const coll = collection(db, 'visits');
+        const snapshot = await getCountFromServer(coll);
+        
+        const today = new Date();
+        today.setHours(0,0,0,0);
+        const qToday = query(coll, where('timestamp', '>=', today.toISOString()));
+        const snapshotToday = await getCountFromServer(qToday);
+        
+        return { 
+            total: snapshot.data().count, 
+            today: snapshotToday.data().count 
+        };
+      } catch (e) {
+        console.warn('Firestore getVisitStats failed:', e);
+        return { total: 0, today: 0 };
+      }
   }
 }
 

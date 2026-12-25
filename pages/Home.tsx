@@ -4,7 +4,7 @@ import { User, UserRole, Announcement, Bulletin } from '../types';
 import { mockService } from '../services/mockService';
 import { Edit2, Save, Calendar as CalIcon, MapPin, Trash2, Plus, Image as ImageIcon, Gamepad2, Search, Users, Mic2, BookOpen, Landmark, HeartHandshake, FileText, ChevronDown, ChevronUp, Lock, Sparkles, Loader2, Copy, Download, Check } from 'lucide-react';
 import { RichText } from '../components/RichText';
-import { GoogleGenAI } from '@google/genai';
+import { ShareButton } from '../components/ShareButton';
 
 interface HomeProps {
   user: User;
@@ -47,10 +47,14 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
   }, []);
 
   const refreshData = async () => {
-      const annData = await mockService.getAnnouncements();
-      setAnnouncements(annData);
-      const bulData = await mockService.getBulletins();
-      setBulletins(bulData);
+      try {
+          const annData = await mockService.getAnnouncements();
+          setAnnouncements(annData);
+          const bulData = await mockService.getBulletins();
+          setBulletins(bulData);
+      } catch (err) {
+          console.error('Error loading home data:', err);
+      }
   };
 
   const isAdmin = user.role === UserRole.ADMIN;
@@ -58,8 +62,8 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
   // Filter for GENERAL announcements + Search
   const filteredAnnouncements = announcements.filter(a => {
     const isGeneral = a.type === 'GENERAL' || !a.type;
-    const matchesSearch = a.title.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          a.message.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSearch = (a.title || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
+                          (a.message || '').toLowerCase().includes(searchTerm.toLowerCase());
     return isGeneral && matchesSearch;
   });
 
@@ -70,45 +74,53 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
   };
 
   const handleSave = async (id: string) => {
-    await mockService.updateAnnouncement(id, editMessage, editTitle);
-    refreshData();
-    setEditingId(null);
+    try {
+        await mockService.updateAnnouncement(id, editMessage, editTitle);
+        refreshData();
+        setEditingId(null);
+    } catch (err) {
+        console.error(err);
+        alert('Error al guardar el anuncio.');
+    }
   };
 
   const handleDelete = async (id: string) => {
     if(window.confirm("¿Eliminar este anuncio permanentemente?")) {
-      await mockService.deleteAnnouncement(id);
-      refreshData();
+      try {
+          await mockService.deleteAnnouncement(id);
+          refreshData();
+      } catch (err) {
+          console.error(err);
+          alert('Error al eliminar el anuncio.');
+      }
     }
   };
 
   const handleAdd = async () => {
     if (!newTitle || !newMessage) return;
-    await mockService.addAnnouncement({
-      id: Date.now().toString(),
-      title: newTitle,
-      message: newMessage,
-      date: new Date().toISOString().split('T')[0],
-      type: 'GENERAL'
-    });
-    refreshData();
-    setIsAdding(false);
-    setNewTitle('');
-    setNewMessage('');
+    try {
+        await mockService.addAnnouncement({
+          id: Date.now().toString(),
+          title: newTitle,
+          message: newMessage,
+          date: new Date().toISOString().split('T')[0],
+          type: 'GENERAL'
+        });
+        refreshData();
+        setIsAdding(false);
+        setNewTitle('');
+        setNewMessage('');
+    } catch (err) {
+        console.error(err);
+        alert('Error al publicar el anuncio.');
+    }
   };
 
   // --- BULLETIN LOGIC ---
 
   const handleGenerateBulletinAI = async () => {
-      const apiKey = process.env.API_KEY;
-      if (!apiKey) {
-          alert("API Key no configurada.");
-          return;
-      }
       setIsGeneratingBulletin(true);
       try {
-          const ai = new GoogleGenAI({ apiKey });
-          
           // Gather Context
           const recentAnnouncements = announcements.slice(0, 5).map(a => `${a.title}: ${a.message}`).join('\n');
           const posts = await mockService.getPosts();
@@ -133,21 +145,26 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
           - Si no hay datos suficientes, céntrate en las recomendaciones para reactivar el portal.
           - Devuelve el resultado en JSON válido: { "title": "...", "content": "..." }`;
 
-          const response = await ai.models.generateContent({
-              model: 'gemini-3-flash-preview',
-              contents: prompt
+          const res = await fetch('/api/gemini/generate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ model: 'gemini-3-flash-preview', contents: prompt })
           });
-          
-          const text = response.text;
+          if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              throw new Error(err.error || 'Error al generar boletín con IA.');
+          }
+          const data = await res.json();
+          const text: string = data.text || '';
           if (text) {
               const cleanedText = text.replace(/```json|```/g, '').trim();
               const json = JSON.parse(cleanedText);
               setNewBulletinTitle(json.title || 'Boletín Familiar');
               setNewBulletinContent(json.content || '');
           }
-      } catch (e) {
+      } catch (e: any) {
           console.error("AI Gen Failed", e);
-          alert("Error al generar boletín con IA.");
+          alert(e?.message || "Error al generar boletín con IA.");
       } finally {
           setIsGeneratingBulletin(false);
       }
@@ -155,16 +172,21 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
 
   const handleAddBulletin = async () => {
       if (!newBulletinTitle || !newBulletinContent) return;
-      await mockService.addBulletin({
-          id: Date.now().toString(),
-          title: newBulletinTitle,
-          content: newBulletinContent,
-          date: new Date().toISOString().split('T')[0]
-      });
-      refreshData();
-      setIsAddingBulletin(false);
-      setNewBulletinTitle('');
-      setNewBulletinContent('');
+      try {
+          await mockService.addBulletin({
+              id: Date.now().toString(),
+              title: newBulletinTitle,
+              content: newBulletinContent,
+              date: new Date().toISOString().split('T')[0]
+          });
+          refreshData();
+          setIsAddingBulletin(false);
+          setNewBulletinTitle('');
+          setNewBulletinContent('');
+      } catch (err) {
+          console.error(err);
+          alert('Error al guardar el boletín.');
+      }
   };
 
   const handleStartEditBulletin = (bulletin: Bulletin) => {
@@ -183,16 +205,26 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
               content: tempBulletinContent,
               date: bulletins.find(b => b.id === editingBulletinId)?.date || new Date().toISOString()
           };
-          await mockService.updateBulletin(updated);
-          setEditingBulletinId(null);
-          refreshData();
+          try {
+              await mockService.updateBulletin(updated);
+              setEditingBulletinId(null);
+              refreshData();
+          } catch (err) {
+              console.error(err);
+              alert('Error al actualizar el boletín.');
+          }
       }
   };
 
   const handleDeleteBulletin = async (id: string) => {
       if(window.confirm("¿Eliminar este boletín?")) {
-          await mockService.deleteBulletin(id);
-          refreshData();
+          try {
+              await mockService.deleteBulletin(id);
+              refreshData();
+          } catch (err) {
+              console.error(err);
+              alert('Error al eliminar el boletín.');
+          }
       }
   };
 
@@ -391,10 +423,20 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
                     <RichText className="text-stone-600 leading-relaxed text-lg whitespace-pre-wrap" text={ann.message} />
                   )}
 
-                  {isAdmin && editingId !== ann.id && (
-                    <div className="absolute top-6 right-20 opacity-0 group-hover:opacity-100 transition-opacity flex space-x-2">
-                       <button onClick={() => handleEdit(ann)} className="p-2 text-stone-400 hover:text-stone-800 bg-white rounded-full shadow-sm"><Edit2 className="w-4 h-4" /></button>
-                       <button onClick={() => handleDelete(ann.id)} className="p-2 text-stone-400 hover:text-red-600 bg-white rounded-full shadow-sm"><Trash2 className="w-4 h-4" /></button>
+                  {editingId !== ann.id && (
+                    <div className="mt-5 pt-4 border-t border-stone-200/60 flex items-center justify-between gap-3">
+                      <ShareButton
+                        variant="pill"
+                        title={ann.title}
+                        text={ann.message}
+                        label="Compartir"
+                      />
+                      {isAdmin && (
+                        <div className="flex space-x-2">
+                           <button onClick={() => handleEdit(ann)} className="p-2 text-stone-400 hover:text-stone-800 bg-white rounded-full shadow-sm" title="Editar"><Edit2 className="w-4 h-4" /></button>
+                           <button onClick={() => handleDelete(ann.id)} className="p-2 text-stone-400 hover:text-red-600 bg-white rounded-full shadow-sm" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -526,6 +568,11 @@ export const Home: React.FC<HomeProps> = ({ user, onNavigate }) => {
                                                   >
                                                       <Download size={14}/>
                                                   </button>
+                                                  <ShareButton
+                                                    variant="icon"
+                                                    title={bulletin.title}
+                                                    text={bulletin.content}
+                                                  />
                                               </div>
 
                                               {isAdmin && (
