@@ -132,9 +132,23 @@ function pruneCache(): void {
   }
 }
 
+function getCliArg(name: string): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === `--${name}` && i + 1 < args.length) return args[i + 1];
+    if (arg.startsWith(`--${name}=`)) return arg.slice(name.length + 3);
+  }
+  return undefined;
+}
+
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const cliPort = Number(getCliArg('port'));
+  const PORT = Number.isFinite(cliPort) && cliPort > 0
+    ? cliPort
+    : Number(process.env.PORT) || 3000;
+  const HOST = getCliArg('host') || process.env.HOST || '0.0.0.0';
   const isProd = process.env.NODE_ENV === 'production';
 
   app.set('trust proxy', 1);
@@ -337,8 +351,12 @@ export function updateStyle() {}
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Familia Flores Portal listening on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`Familia Flores Portal listening on http://${HOST}:${PORT}`);
+  });
+  server.on('error', (err) => {
+    console.error('Server listen error:', err);
+    process.exit(1);
   });
 }
 
